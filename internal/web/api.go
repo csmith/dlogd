@@ -1,7 +1,6 @@
 package web
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,28 +12,24 @@ import (
 	"sync"
 	"time"
 
+	"chameth.com/dlogd/internal/logs"
 	"github.com/containerd/errdefs"
 	"github.com/csmith/containuum/v2"
 	"github.com/docker/docker/api/types/container"
 	timetypes "github.com/docker/docker/api/types/time"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 const defaultTail = "500"
 
-type DockerClient interface {
-	ContainerInspect(ctx context.Context, containerID string) (container.InspectResponse, error)
-	ContainerLogs(ctx context.Context, containerID string, options container.LogsOptions) (io.ReadCloser, error)
-}
-
 type Server struct {
-	docker DockerClient
+	docker logs.Client
 
 	mutex      sync.RWMutex
 	containers []containuum.Container
 }
 
-func NewServer(docker DockerClient) *Server {
+func NewServer(docker logs.Client) *Server {
 	return &Server{docker: docker}
 }
 
@@ -44,6 +39,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/containers/{container}/logs", s.handleLogs)
 	mux.HandleFunc("GET /{$}", s.handleContainersPage)
 	mux.HandleFunc("GET /c/{container}", s.handleLogsPage)
+	mux.Handle("GET /metrics", promhttp.Handler())
 	return mux
 }
 
@@ -90,12 +86,12 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	logs, err := s.openLogs(r.Context(), r.PathValue("container"), options)
+	stream, err := logs.Open(r.Context(), s.docker, r.PathValue("container"), options)
 	if err != nil {
 		writeDockerError(w, err)
 		return
 	}
-	defer func() { _ = logs.Close() }()
+	defer func() { _ = stream.Close() }()
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -105,8 +101,8 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		out = &flushWriter{w: w, rc: http.NewResponseController(w)}
 	}
 
-	if err := logs.copyTo(out); err != nil && r.Context().Err() == nil {
-		slog.Debug("Failed to copy logs", "container", logs.id, "error", err)
+	if err := stream.CopyTo(out); err != nil && r.Context().Err() == nil {
+		slog.Debug("Failed to copy logs", "container", stream.ID, "error", err)
 	}
 }
 
@@ -123,44 +119,6 @@ func (s *Server) filterContainers(r *http.Request) []containuum.Container {
 		}
 	}
 	return res
-}
-
-type containerLogs struct {
-	io.ReadCloser
-	id   string
-	name string
-	tty  bool
-}
-
-func (s *Server) openLogs(ctx context.Context, ref string, options container.LogsOptions) (*containerLogs, error) {
-	inspect, err := s.docker.ContainerInspect(ctx, ref)
-	if err != nil {
-		return nil, err
-	}
-
-	logs, err := s.docker.ContainerLogs(ctx, inspect.ID, options)
-	if err != nil {
-		return nil, err
-	}
-
-	return &containerLogs{
-		ReadCloser: logs,
-		id:         inspect.ID,
-		name:       strings.TrimPrefix(inspect.Name, "/"),
-		tty:        inspect.Config != nil && inspect.Config.Tty,
-	}, nil
-}
-
-func (l *containerLogs) copyTo(w io.Writer) error {
-	// Containers with a TTY have a single raw stream; others multiplex stdout
-	// and stderr, which we interleave into one output.
-	var err error
-	if l.tty {
-		_, err = io.Copy(w, l)
-	} else {
-		_, err = stdcopy.StdCopy(w, w, l)
-	}
-	return err
 }
 
 func logsOptions(r *http.Request) (container.LogsOptions, error) {

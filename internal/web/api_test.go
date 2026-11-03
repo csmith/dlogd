@@ -202,3 +202,9 @@ func TestLogs_unknownContainer(t *testing.T) {
 	rec := get(t, NewServer(&fakeDocker{}), "/api/containers/missing/logs")
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 }
+
+func TestMetrics_served(t *testing.T) {
+	rec := get(t, NewServer(&fakeDocker{}), "/metrics")
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+}

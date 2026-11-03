@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"chameth.com/dlogd/internal/logs"
 )
 
 //go:embed templates/*.html
@@ -59,16 +61,16 @@ func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	logs, err := s.openLogs(r.Context(), r.PathValue("container"), options)
+	stream, err := logs.Open(r.Context(), s.docker, r.PathValue("container"), options)
 	if err != nil {
 		writeDockerError(w, err)
 		return
 	}
-	defer func() { _ = logs.Close() }()
+	defer func() { _ = stream.Close() }()
 
 	var buf bytes.Buffer
-	if err := logs.copyTo(&buf); err != nil {
-		slog.Error("Failed to read logs", "container", logs.id, "error", err)
+	if err := stream.CopyTo(&buf); err != nil {
+		slog.Error("Failed to read logs", "container", stream.ID, "error", err)
 		http.Error(w, "failed to read logs", http.StatusBadGateway)
 		return
 	}
@@ -79,7 +81,7 @@ func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 		lines = append(lines, logLine{Timestamp: timestamp, Message: message})
 	}
 
-	data["Name"] = logs.name
+	data["Name"] = stream.Name
 	data["Lines"] = lines
 	renderPage(w, "logs.html", data)
 }

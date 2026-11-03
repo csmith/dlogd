@@ -1,7 +1,9 @@
 # dlogd
 
 dlogd serves Docker container logs as plain text over HTTP, so they can be read
-with `curl` or by tools that don't want to deal with streaming JSON.
+with `curl` or by tools that don't want to deal with streaming JSON. It can also
+count log lines matching configured patterns, and expose the counts as
+Prometheus metrics.
 
 It has no authentication, so it should only be exposed on a trusted network.
 
@@ -11,11 +13,49 @@ dlogd connects to Docker using the standard Docker environment variables
 (`DOCKER_HOST`, etc.). Pointing `DOCKER_HOST` at a read-only socket proxy is
 recommended over mounting the Docker socket directly.
 
-| Env var      | Flag          | Default | Description                    |
-|--------------|---------------|---------|--------------------------------|
-| `ADDRESS`    | `-address`    | `:8080` | Address to listen on           |
-| `LOG_LEVEL`  | `-log.level`  | `info`  | Lowest level of logs to output |
-| `LOG_FORMAT` | `-log.format` | `text`  | Log format: `text` or `json`   |
+| Env var      | Flag          | Default | Description                                  |
+|--------------|---------------|---------|----------------------------------------------|
+| `ADDRESS`    | `-address`    | `:8080` | Address to listen on                         |
+| `PATTERNS`   | `-patterns`   |         | File or directory of log patterns to count   |
+| `LOG_LEVEL`  | `-log.level`  | `info`  | Lowest level of logs to output               |
+| `LOG_FORMAT` | `-log.format` | `text`  | Log format: `text` or `json`                 |
+
+## Metrics
+
+`/metrics` exposes Prometheus metrics, including a count of the log lines
+matching each pattern in each container:
+
+```
+dlogd_log_matches_total{pattern="errors",container="web-1"} 3
+```
+
+Patterns are configured in a YAML file. `PATTERNS` can instead point to a
+directory, in which case every `.yml` and `.yaml` file directly inside it is
+loaded. Pattern names must be unique across all files, and changes are picked up
+when dlogd restarts.
+
+```yaml
+patterns:
+  - name: errors
+    regex: '(?i)\berror\b'
+  - name: slow-queries
+    regex: 'slow query'
+    container: '^web-'
+    image: '^postgres:'
+```
+
+`regex` is matched against each line, without its timestamp. The optional
+`container` and `image` regexes limit a pattern to matching containers. When both
+are given, a container must match both.
+
+Counters start from zero when dlogd starts, without counting older logs. Every
+pattern is exported at zero as soon as a container it applies to is seen, and
+removed when no container of that name exists.
+
+`dlogd_follow_errors_total{container="web-1"}` counts failed attempts to follow a
+container's logs, such as when its logging driver can't be read. Its matches
+won't be counted while this is increasing, so it's worth alerting on alongside
+any alert on the matches.
 
 ## Web UI
 
