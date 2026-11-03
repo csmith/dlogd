@@ -10,3 +10,5 @@ jobs:
   build:
     uses: meta/workflows/.forgejo/workflows/image-test.yml@master
     runs-on: docker
+    with:
+      platforms: linux/amd64,linux/arm64

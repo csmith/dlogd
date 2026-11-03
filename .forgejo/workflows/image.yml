@@ -15,5 +15,6 @@ jobs:
     uses: meta/workflows/.forgejo/workflows/image-build.yml@master
     runs-on: docker
     secrets: inherit
-#    with:
+    with:
+      platforms: linux/amd64,linux/arm64
 #      github: csmith/repo
