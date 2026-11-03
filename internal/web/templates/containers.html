@@ -1,0 +1,19 @@
+{{template "head" "Containers"}}
+<h1>Containers</h1>
+<form>
+  <input name="name" placeholder="Name" value="{{.Name}}">
+  <input name="image" placeholder="Image" value="{{.Image}}">
+  <button>Filter</button>
+</form>
+<table>
+  <thead><tr><th>Name</th><th>Image</th><th>State</th></tr></thead>
+  <tbody>
+  {{range .Containers}}
+    <tr><td><a href="/c/{{.Name}}">{{.Name}}</a></td><td>{{.Image}}</td><td>{{.State}}</td></tr>
+  {{else}}
+    <tr><td colspan="3">No containers</td></tr>
+  {{end}}
+  </tbody>
+</table>
+</body>
+</html>

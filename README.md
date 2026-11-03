@@ -17,6 +17,12 @@ recommended over mounting the Docker socket directly.
 | `LOG_LEVEL`  | `-log.level`  | `info`  | Lowest level of logs to output |
 | `LOG_FORMAT` | `-log.format` | `text`  | Log format: `text` or `json`   |
 
+## Web UI
+
+`/` lists containers, and `/c/{id-or-name}` shows a container's logs. The logs
+page takes the same `tail` and `since` parameters as the API, and can follow
+new lines as they arrive.
+
 ## API
 
 ### `GET /api/containers`

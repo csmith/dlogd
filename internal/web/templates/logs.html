@@ -1,0 +1,48 @@
+{{template "head" .Name}}
+<h1><a href="/">Containers</a> / {{.Name}}</h1>
+<form>
+  <label>Tail <input name="tail" placeholder="500" value="{{.Tail}}" size="6"></label>
+  <label>Since <input name="since" placeholder="15m" value="{{.Since}}" size="20"></label>
+  <label><input type="checkbox" name="follow" value="1"{{if .Follow}} checked{{end}}> Follow</label>
+  <button>Show</button>
+</form>
+<div id="logs"{{with .StreamURL}} data-src="{{.}}"{{end}}>
+{{- range .Lines}}<div><span class="ts">{{.Timestamp}}</span> {{.Message}}</div>{{end -}}
+</div>
+{{if .StreamURL}}
+<script>
+  const logs = document.getElementById("logs");
+
+  function append(line) {
+    const i = line.indexOf(" ");
+    const div = document.createElement("div");
+    const ts = document.createElement("span");
+    ts.className = "ts";
+    ts.textContent = i < 0 ? line : line.slice(0, i);
+    div.append(ts, i < 0 ? "" : line.slice(i));
+    logs.append(div);
+  }
+
+  (async () => {
+    const res = await fetch(logs.dataset.src);
+    if (!res.ok) {
+      logs.textContent = await res.text();
+      return;
+    }
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const atBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 10;
+      const lines = (pending + value).split("\n");
+      pending = lines.pop();
+      lines.forEach(append);
+      if (atBottom) window.scrollTo(0, document.body.scrollHeight);
+    }
+    if (pending) append(pending);
+  })();
+</script>
+{{end}}
+</body>
+</html>

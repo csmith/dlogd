@@ -42,6 +42,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/containers", s.handleContainers)
 	mux.HandleFunc("GET /api/containers/{container}/logs", s.handleLogs)
+	mux.HandleFunc("GET /{$}", s.handleContainersPage)
+	mux.HandleFunc("GET /c/{container}", s.handleLogsPage)
 	return mux
 }
 
@@ -69,17 +71,11 @@ func (s *Server) handleContainers(w http.ResponseWriter, r *http.Request) {
 		State string `json:"state"`
 	}
 
-	name := strings.ToLower(r.URL.Query().Get("name"))
-	image := strings.ToLower(r.URL.Query().Get("image"))
-
-	res := make([]containerJSON, 0)
-	s.mutex.RLock()
-	for _, c := range s.containers {
-		if strings.Contains(strings.ToLower(c.Name), name) && strings.Contains(strings.ToLower(c.Image), image) {
-			res = append(res, containerJSON{ID: c.ID, Name: c.Name, Image: c.Image, State: c.State})
-		}
+	containers := s.filterContainers(r)
+	res := make([]containerJSON, 0, len(containers))
+	for _, c := range containers {
+		res = append(res, containerJSON{ID: c.ID, Name: c.Name, Image: c.Image, State: c.State})
 	}
-	s.mutex.RUnlock()
 
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(res); err != nil {
@@ -94,13 +90,7 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	inspect, err := s.docker.ContainerInspect(r.Context(), r.PathValue("container"))
-	if err != nil {
-		writeDockerError(w, err)
-		return
-	}
-
-	logs, err := s.docker.ContainerLogs(r.Context(), inspect.ID, options)
+	logs, err := s.openLogs(r.Context(), r.PathValue("container"), options)
 	if err != nil {
 		writeDockerError(w, err)
 		return
@@ -115,16 +105,62 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		out = &flushWriter{w: w, rc: http.NewResponseController(w)}
 	}
 
+	if err := logs.copyTo(out); err != nil && r.Context().Err() == nil {
+		slog.Debug("Failed to copy logs", "container", logs.id, "error", err)
+	}
+}
+
+func (s *Server) filterContainers(r *http.Request) []containuum.Container {
+	name := strings.ToLower(r.URL.Query().Get("name"))
+	image := strings.ToLower(r.URL.Query().Get("image"))
+
+	var res []containuum.Container
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+	for _, c := range s.containers {
+		if strings.Contains(strings.ToLower(c.Name), name) && strings.Contains(strings.ToLower(c.Image), image) {
+			res = append(res, c)
+		}
+	}
+	return res
+}
+
+type containerLogs struct {
+	io.ReadCloser
+	id   string
+	name string
+	tty  bool
+}
+
+func (s *Server) openLogs(ctx context.Context, ref string, options container.LogsOptions) (*containerLogs, error) {
+	inspect, err := s.docker.ContainerInspect(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+
+	logs, err := s.docker.ContainerLogs(ctx, inspect.ID, options)
+	if err != nil {
+		return nil, err
+	}
+
+	return &containerLogs{
+		ReadCloser: logs,
+		id:         inspect.ID,
+		name:       strings.TrimPrefix(inspect.Name, "/"),
+		tty:        inspect.Config != nil && inspect.Config.Tty,
+	}, nil
+}
+
+func (l *containerLogs) copyTo(w io.Writer) error {
 	// Containers with a TTY have a single raw stream; others multiplex stdout
 	// and stderr, which we interleave into one output.
-	if inspect.Config != nil && inspect.Config.Tty {
-		_, err = io.Copy(out, logs)
+	var err error
+	if l.tty {
+		_, err = io.Copy(w, l)
 	} else {
-		_, err = stdcopy.StdCopy(out, out, logs)
+		_, err = stdcopy.StdCopy(w, w, l)
 	}
-	if err != nil && r.Context().Err() == nil {
-		slog.Debug("Failed to copy logs", "container", inspect.ID, "error", err)
-	}
+	return err
 }
 
 func logsOptions(r *http.Request) (container.LogsOptions, error) {
