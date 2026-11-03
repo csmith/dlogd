@@ -1,0 +1,204 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	cerrdefs "github.com/containerd/errdefs"
+	"github.com/csmith/containuum/v2"
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type fakeDocker struct {
+	containers map[string]container.InspectResponse
+	logs       []byte
+
+	logsID      string
+	logsOptions container.LogsOptions
+}
+
+func (f *fakeDocker) ContainerInspect(_ context.Context, id string) (container.InspectResponse, error) {
+	c, ok := f.containers[id]
+	if !ok {
+		return container.InspectResponse{}, cerrdefs.ErrNotFound
+	}
+	return c, nil
+}
+
+func (f *fakeDocker) ContainerLogs(_ context.Context, id string, options container.LogsOptions) (io.ReadCloser, error) {
+	f.logsID = id
+	f.logsOptions = options
+	return io.NopCloser(bytes.NewReader(f.logs)), nil
+}
+
+func inspectResponse(tty bool) container.InspectResponse {
+	return container.InspectResponse{
+		ContainerJSONBase: &container.ContainerJSONBase{ID: "abc123"},
+		Config:            &container.Config{Tty: tty},
+	}
+}
+
+func get(t *testing.T, s *Server, url string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, url, nil))
+	return rec
+}
+
+func TestContainers_filtersAndSorts(t *testing.T) {
+	s := NewServer(&fakeDocker{})
+	s.UpdateContainers(
+		[]containuum.Container{
+			{ID: "3", Name: "web-proxy", Image: "nginx:latest", State: "running"},
+			{ID: "1", Name: "Web-app", Image: "example/app:1", State: "exited"},
+			{ID: "2", Name: "db", Image: "postgres:17", State: "running"},
+		},
+	)
+
+	type result struct {
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		Image string `json:"image"`
+		State string `json:"state"`
+	}
+
+	tests := []struct {
+		query string
+		want  []string
+	}{
+		{"", []string{"1", "2", "3"}},
+		{"?name=web", []string{"1", "3"}},
+		{"?image=NGINX", []string{"3"}},
+		{"?name=web&image=app", []string{"1"}},
+		{"?name=nothing", []string{}},
+	}
+	for _, tt := range tests {
+		t.Run(
+			tt.query,
+			func(t *testing.T) {
+				rec := get(t, s, "/api/containers"+tt.query)
+				require.Equal(t, http.StatusOK, rec.Code)
+				assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+
+				var results []result
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &results))
+				ids := make([]string, 0, len(results))
+				for _, r := range results {
+					ids = append(ids, r.ID)
+				}
+				assert.Equal(t, tt.want, ids)
+			},
+		)
+	}
+}
+
+func TestContainers_emptyBeforeUpdate(t *testing.T) {
+	rec := get(t, NewServer(&fakeDocker{}), "/api/containers")
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.JSONEq(t, "[]", rec.Body.String())
+}
+
+func TestLogs_interleavesMultiplexedStreams(t *testing.T) {
+	var buf bytes.Buffer
+	_, _ = stdcopy.NewStdWriter(&buf, stdcopy.Stdout).Write([]byte("2026-11-03T10:00:00Z out\n"))
+	_, _ = stdcopy.NewStdWriter(&buf, stdcopy.Stderr).Write([]byte("2026-11-03T10:00:01Z err\n"))
+
+	docker := &fakeDocker{
+		containers: map[string]container.InspectResponse{"app": inspectResponse(false)},
+		logs:       buf.Bytes(),
+	}
+
+	rec := get(t, NewServer(docker), "/api/containers/app/logs")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "text/plain; charset=utf-8", rec.Header().Get("Content-Type"))
+	assert.Equal(t, "2026-11-03T10:00:00Z out\n2026-11-03T10:00:01Z err\n", rec.Body.String())
+	assert.Equal(t, "abc123", docker.logsID)
+}
+
+func TestLogs_copiesTTYStreamRaw(t *testing.T) {
+	rec := get(
+		t,
+		NewServer(
+			&fakeDocker{
+				containers: map[string]container.InspectResponse{"app": inspectResponse(true)},
+				logs:       []byte("2026-11-03T10:00:00Z hello\n"),
+			},
+		),
+		"/api/containers/app/logs",
+	)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "2026-11-03T10:00:00Z hello\n", rec.Body.String())
+}
+
+func TestLogs_options(t *testing.T) {
+	tests := []struct {
+		name  string
+		query string
+		want  container.LogsOptions
+	}{
+		{
+			name: "defaults",
+			want: container.LogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true, Tail: "500"},
+		},
+		{
+			name:  "all parameters",
+			query: "?tail=all&follow=1&since=15m&until=2026-11-03T10:00:00Z",
+			want: container.LogsOptions{
+				ShowStdout: true,
+				ShowStderr: true,
+				Timestamps: true,
+				Follow:     true,
+				Tail:       "all",
+				Since:      "15m",
+				Until:      "2026-11-03T10:00:00Z",
+			},
+		},
+		{
+			name:  "numeric tail",
+			query: "?tail=20",
+			want:  container.LogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true, Tail: "20"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(
+			tt.name,
+			func(t *testing.T) {
+				docker := &fakeDocker{
+					containers: map[string]container.InspectResponse{"app": inspectResponse(true)},
+				}
+				rec := get(t, NewServer(docker), "/api/containers/app/logs"+tt.query)
+				require.Equal(t, http.StatusOK, rec.Code)
+				assert.Equal(t, tt.want, docker.logsOptions)
+			},
+		)
+	}
+}
+
+func TestLogs_rejectsInvalidParameters(t *testing.T) {
+	for _, query := range []string{"?tail=lots", "?tail=-1", "?follow=maybe", "?since=yesterday", "?until=soon"} {
+		t.Run(
+			query,
+			func(t *testing.T) {
+				docker := &fakeDocker{
+					containers: map[string]container.InspectResponse{"app": inspectResponse(true)},
+				}
+				rec := get(t, NewServer(docker), "/api/containers/app/logs"+query)
+				assert.Equal(t, http.StatusBadRequest, rec.Code)
+				assert.Empty(t, docker.logsID)
+			},
+		)
+	}
+}
+
+func TestLogs_unknownContainer(t *testing.T) {
+	rec := get(t, NewServer(&fakeDocker{}), "/api/containers/missing/logs")
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
