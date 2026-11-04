@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/containerd/errdefs"
 	"github.com/csmith/containuum/v2"
 	"github.com/docker/docker/api/types/container"
 	"github.com/prometheus/client_golang/prometheus"
@@ -188,7 +189,11 @@ func (f *follower) run(ctx context.Context) {
 			return
 		}
 
-		if err != nil {
+		// A stream ending as its container is removed reconnects before the
+		// container list catches up and stops us, which isn't a failure.
+		if errdefs.IsConflict(err) || errdefs.IsNotFound(err) {
+			slog.Debug("Container is being removed", "container", f.name, "error", err)
+		} else if err != nil {
 			f.failures.Inc()
 			slog.Warn("Failed to follow container logs", "container", f.name, "error", err)
 		}

@@ -53,9 +53,9 @@ pattern is exported at zero as soon as a container it applies to is seen, and
 removed when no container of that name exists.
 
 `dlogd_follow_errors_total{container="web-1"}` counts failed attempts to follow a
-container's logs, such as when its logging driver can't be read. Its matches
-won't be counted while this is increasing, so it's worth alerting on alongside
-any alert on the matches.
+container's logs, such as when its logging driver can't be read. Containers being
+removed don't count as failures. Its matches won't be counted while this is
+increasing, so it's worth alerting on alongside any alert on the matches.
 
 ## Web UI
 

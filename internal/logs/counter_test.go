@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"iter"
 	"regexp"
@@ -13,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/containerd/errdefs"
 	"github.com/csmith/containuum/v2"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/pkg/stdcopy"
@@ -28,13 +30,17 @@ type fakeStream struct {
 }
 
 type fakeDocker struct {
-	mutex    sync.Mutex
-	tty      bool
-	streams  map[string][]fakeStream
-	requests map[string][]container.LogsOptions
+	mutex       sync.Mutex
+	tty         bool
+	streams     map[string][]fakeStream
+	requests    map[string][]container.LogsOptions
+	inspectErrs map[string]error
 }
 
 func (f *fakeDocker) ContainerInspect(_ context.Context, id string) (container.InspectResponse, error) {
+	if err := f.inspectErrs[id]; err != nil {
+		return container.InspectResponse{}, err
+	}
 	return container.InspectResponse{
 		ContainerJSONBase: &container.ContainerJSONBase{ID: id, Name: "/" + id},
 		Config:            &container.Config{Tty: f.tty},
@@ -479,29 +485,47 @@ func TestCounter_countsFollowErrors(t *testing.T) {
 	synctest.Test(
 		t,
 		func(t *testing.T) {
-			counter, registry := newTestCounter(
-				&fakeDocker{
-					streams: map[string][]fakeStream{
-						"broken": {
-							{err: errors.New("docker is unavailable")},
-							{err: errors.New("docker is unavailable")},
-						},
-						"ended": {{ends: true}},
+			docker := &fakeDocker{
+				streams: map[string][]fakeStream{
+					"broken": {
+						{err: errors.New("docker is unavailable")},
+						{err: errors.New("docker is unavailable")},
+					},
+					"ended": {{ends: true}},
+					"removing": {
+						{err: fmt.Errorf("wrapped: %w", errdefs.ErrConflict)},
+						{err: fmt.Errorf("wrapped: %w", errdefs.ErrConflict)},
 					},
 				},
-				pattern("boom", "boom"),
-			)
+				inspectErrs: map[string]error{"removed": fmt.Errorf("wrapped: %w", errdefs.ErrNotFound)},
+			}
+			counter, registry := newTestCounter(docker, pattern("boom", "boom"))
 
 			counter.UpdateContainers(
 				t.Context(),
-				[]containuum.Container{running("broken"), running("ended"), stopped("idle")},
+				[]containuum.Container{
+					running("broken"),
+					running("ended"),
+					stopped("idle"),
+					running("removing"),
+					running("removed"),
+				},
 			)
 			synctest.Wait()
-			assert.Equal(t, map[string]float64{"broken": 1, "ended": 0, "idle": 0}, followErrors(t, registry))
+			assert.Equal(
+				t,
+				map[string]float64{"broken": 1, "ended": 0, "idle": 0, "removing": 0, "removed": 0},
+				followErrors(t, registry),
+			)
 
 			time.Sleep(10 * time.Second)
 			synctest.Wait()
-			assert.Equal(t, map[string]float64{"broken": 2, "ended": 0, "idle": 0}, followErrors(t, registry))
+			assert.Equal(
+				t,
+				map[string]float64{"broken": 2, "ended": 0, "idle": 0, "removing": 0, "removed": 0},
+				followErrors(t, registry),
+			)
+			assert.Len(t, docker.since("removing"), 3)
 
 			counter.UpdateContainers(t.Context(), []containuum.Container{running("ended")})
 			synctest.Wait()
