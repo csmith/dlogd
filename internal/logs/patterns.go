@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 
-	"github.com/csmith/containuum/v2"
+	"github.com/csmith/containuum/v3"
 	"github.com/goccy/go-yaml"
 )
 

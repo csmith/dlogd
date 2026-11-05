@@ -14,9 +14,8 @@ import (
 
 	"chameth.com/dlogd/internal/logs"
 	"github.com/containerd/errdefs"
-	"github.com/csmith/containuum/v2"
-	"github.com/docker/docker/api/types/container"
-	timetypes "github.com/docker/docker/api/types/time"
+	"github.com/csmith/containuum/v3"
+	"github.com/moby/moby/client"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -121,7 +120,7 @@ func (s *Server) filterContainers(r *http.Request) []containuum.Container {
 	return res
 }
 
-func logsOptions(r *http.Request) (container.LogsOptions, error) {
+func logsOptions(r *http.Request) (client.ContainerLogsOptions, error) {
 	query := r.URL.Query()
 
 	tail := query.Get("tail")
@@ -129,7 +128,7 @@ func logsOptions(r *http.Request) (container.LogsOptions, error) {
 		tail = defaultTail
 	} else if tail != "all" {
 		if n, err := strconv.Atoi(tail); err != nil || n < 0 {
-			return container.LogsOptions{}, errors.New(`tail must be a non-negative number or "all"`)
+			return client.ContainerLogsOptions{}, errors.New(`tail must be a non-negative number or "all"`)
 		}
 	}
 
@@ -137,19 +136,19 @@ func logsOptions(r *http.Request) (container.LogsOptions, error) {
 	if v := query.Get("follow"); v != "" {
 		var err error
 		if follow, err = strconv.ParseBool(v); err != nil {
-			return container.LogsOptions{}, errors.New("follow must be a boolean")
+			return client.ContainerLogsOptions{}, errors.New("follow must be a boolean")
 		}
 	}
 
 	for _, param := range []string{"since", "until"} {
 		if v := query.Get(param); v != "" {
-			if _, err := timetypes.GetTimestamp(v, time.Now()); err != nil {
-				return container.LogsOptions{}, errors.New(param + " must be an RFC3339 time or a duration such as 15m")
+			if !validTime(v) {
+				return client.ContainerLogsOptions{}, errors.New(param + " must be an RFC3339 time or a duration such as 15m")
 			}
 		}
 	}
 
-	return container.LogsOptions{
+	return client.ContainerLogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
 		Timestamps: true,
@@ -158,6 +157,14 @@ func logsOptions(r *http.Request) (container.LogsOptions, error) {
 		Since:      query.Get("since"),
 		Until:      query.Get("until"),
 	}, nil
+}
+
+func validTime(value string) bool {
+	if _, err := time.ParseDuration(value); err == nil {
+		return true
+	}
+	_, err := time.Parse(time.RFC3339, value)
+	return err == nil
 }
 
 func writeDockerError(w http.ResponseWriter, err error) {

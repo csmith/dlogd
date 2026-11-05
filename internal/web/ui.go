@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"chameth.com/dlogd/internal/logs"
+	"github.com/moby/moby/client"
 )
 
 //go:embed templates/*.html
@@ -50,13 +51,13 @@ func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 	// When following, the page's script streams everything (including the
 	// initial tail) from the API, so nothing is rendered here.
 	if options.Follow {
-		inspect, err := s.docker.ContainerInspect(r.Context(), r.PathValue("container"))
+		inspect, err := s.docker.ContainerInspect(r.Context(), r.PathValue("container"), client.ContainerInspectOptions{})
 		if err != nil {
 			writeDockerError(w, err)
 			return
 		}
-		data["Name"] = strings.TrimPrefix(inspect.Name, "/")
-		data["StreamURL"] = "/api/containers/" + url.PathEscape(inspect.ID) + "/logs?" + r.URL.Query().Encode()
+		data["Name"] = strings.TrimPrefix(inspect.Container.Name, "/")
+		data["StreamURL"] = "/api/containers/" + url.PathEscape(inspect.Container.ID) + "/logs?" + r.URL.Query().Encode()
 		renderPage(w, "logs.html", data)
 		return
 	}

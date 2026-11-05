@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/containerd/errdefs"
-	"github.com/csmith/containuum/v2"
-	"github.com/docker/docker/api/types/container"
+	"github.com/csmith/containuum/v3"
+	"github.com/moby/moby/client"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -217,7 +217,7 @@ func (f *follower) follow(ctx context.Context) error {
 		ctx,
 		f.docker,
 		f.id,
-		container.LogsOptions{
+		client.ContainerLogsOptions{
 			ShowStdout: true,
 			ShowStderr: true,
 			Timestamps: true,
