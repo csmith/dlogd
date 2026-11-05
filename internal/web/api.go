@@ -14,7 +14,7 @@ import (
 
 	"chameth.com/dlogd/internal/logs"
 	"github.com/containerd/errdefs"
-	"github.com/csmith/containuum/v2"
+	"github.com/csmith/containuum/v3"
 	"github.com/docker/docker/api/types/container"
 	timetypes "github.com/docker/docker/api/types/time"
 	"github.com/prometheus/client_golang/prometheus/promhttp"

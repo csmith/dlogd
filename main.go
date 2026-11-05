@@ -13,7 +13,7 @@ import (
 
 	"chameth.com/dlogd/internal/logs"
 	"chameth.com/dlogd/internal/web"
-	"github.com/csmith/containuum/v2"
+	"github.com/csmith/containuum/v3"
 	"github.com/csmith/envflag/v2"
 	"github.com/csmith/slogflags"
 	"github.com/docker/docker/client"
