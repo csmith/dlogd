@@ -3,6 +3,7 @@ package logs
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -16,8 +17,9 @@ import (
 
 	"github.com/containerd/errdefs"
 	"github.com/csmith/containuum/v3"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,17 +35,24 @@ type fakeDocker struct {
 	mutex       sync.Mutex
 	tty         bool
 	streams     map[string][]fakeStream
-	requests    map[string][]container.LogsOptions
+	requests    map[string][]client.ContainerLogsOptions
 	inspectErrs map[string]error
 }
 
-func (f *fakeDocker) ContainerInspect(_ context.Context, id string) (container.InspectResponse, error) {
+func (f *fakeDocker) ContainerInspect(
+	_ context.Context,
+	id string,
+	_ client.ContainerInspectOptions,
+) (client.ContainerInspectResult, error) {
 	if err := f.inspectErrs[id]; err != nil {
-		return container.InspectResponse{}, err
+		return client.ContainerInspectResult{}, err
 	}
-	return container.InspectResponse{
-		ContainerJSONBase: &container.ContainerJSONBase{ID: id, Name: "/" + id},
-		Config:            &container.Config{Tty: f.tty},
+	return client.ContainerInspectResult{
+		Container: container.InspectResponse{
+			ID:     id,
+			Name:   "/" + id,
+			Config: &container.Config{Tty: f.tty},
+		},
 	}, nil
 }
 
@@ -52,13 +61,13 @@ func (f *fakeDocker) ContainerInspect(_ context.Context, id string) (container.I
 func (f *fakeDocker) ContainerLogs(
 	ctx context.Context,
 	id string,
-	options container.LogsOptions,
-) (io.ReadCloser, error) {
+	options client.ContainerLogsOptions,
+) (client.ContainerLogsResult, error) {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
 	if f.requests == nil {
-		f.requests = make(map[string][]container.LogsOptions)
+		f.requests = make(map[string][]client.ContainerLogsOptions)
 	}
 	f.requests[id] = append(f.requests[id], options)
 
@@ -101,18 +110,18 @@ func (r *fakeReader) Read(p []byte) (int, error) {
 	return 0, r.ctx.Err()
 }
 
-func frames(t *testing.T, lines ...string) []byte {
-	t.Helper()
+func frames(lines ...string) []byte {
 	var buf bytes.Buffer
-	stdout := stdcopy.NewStdWriter(&buf, stdcopy.Stdout)
-	stderr := stdcopy.NewStdWriter(&buf, stdcopy.Stderr)
 	for i, line := range lines {
-		w := stdout
+		stream := stdcopy.Stdout
 		if i%2 == 1 {
-			w = stderr
+			stream = stdcopy.Stderr
 		}
-		_, err := w.Write([]byte(line))
-		require.NoError(t, err)
+		header := make([]byte, 8)
+		header[0] = byte(stream)
+		binary.BigEndian.PutUint32(header[4:], uint32(len(line)))
+		buf.Write(header)
+		buf.WriteString(line)
 	}
 	return buf.Bytes()
 }
@@ -245,7 +254,6 @@ func TestCounter_countsMatchingLinesOncePerPattern(t *testing.T) {
 				&fakeDocker{
 					streams: map[string][]fakeStream{
 						"web": {{body: frames(
-							t,
 							"2026-11-03T10:00:00.000000001Z boom boom\n",
 							"2026-11-03T10:00:01.000000001Z boom again\n",
 							"2026-11-03T10:00:02.000000001Z all fine\n",
@@ -321,9 +329,9 @@ func TestCounter_reconnectsAfterLastLineWhenStreamEnds(t *testing.T) {
 			docker := &fakeDocker{
 				streams: map[string][]fakeStream{
 					"web": {
-						{body: frames(t, "2026-11-03T10:00:00.000000001Z boom\n"), ends: true},
+						{body: frames("2026-11-03T10:00:00.000000001Z boom\n"), ends: true},
 						{err: errors.New("docker is unavailable")},
-						{body: frames(t, "2026-11-03T10:00:05.000000001Z boom\n")},
+						{body: frames("2026-11-03T10:00:05.000000001Z boom\n")},
 					},
 				},
 			}
@@ -371,8 +379,8 @@ func TestCounter_resumesWhenContainerRestarts(t *testing.T) {
 			docker := &fakeDocker{
 				streams: map[string][]fakeStream{
 					"web": {
-						{body: frames(t, "2026-11-03T10:00:00.000000001Z boom\n")},
-						{body: frames(t, "2026-11-03T10:10:00.000000001Z boom\n")},
+						{body: frames("2026-11-03T10:00:00.000000001Z boom\n")},
+						{body: frames("2026-11-03T10:10:00.000000001Z boom\n")},
 					},
 				},
 			}
@@ -418,8 +426,8 @@ func TestCounter_recreatedContainerKeepsCounterButStartsAfresh(t *testing.T) {
 			start := time.Now().UTC().Format(time.RFC3339Nano)
 			docker := &fakeDocker{
 				streams: map[string][]fakeStream{
-					"old": {{body: frames(t, "2026-11-03T10:00:00.000000001Z boom\n")}},
-					"new": {{body: frames(t, "2026-11-03T10:10:00.000000001Z boom\n")}},
+					"old": {{body: frames("2026-11-03T10:00:00.000000001Z boom\n")}},
+					"new": {{body: frames("2026-11-03T10:10:00.000000001Z boom\n")}},
 				},
 			}
 			counter, registry := newTestCounter(docker, pattern("boom", "boom"))
@@ -442,8 +450,8 @@ func TestCounter_renamedContainerMovesToNewSeriesWithoutRecounting(t *testing.T)
 			docker := &fakeDocker{
 				streams: map[string][]fakeStream{
 					"id": {
-						{body: frames(t, "2026-11-03T10:00:00.000000001Z boom\n")},
-						{body: frames(t, "2026-11-03T10:10:00.000000001Z boom\n")},
+						{body: frames("2026-11-03T10:00:00.000000001Z boom\n")},
+						{body: frames("2026-11-03T10:10:00.000000001Z boom\n")},
 					},
 				},
 			}
@@ -467,7 +475,7 @@ func TestCounter_handlesUnterminatedFinalLine(t *testing.T) {
 			counter, registry := newTestCounter(
 				&fakeDocker{
 					streams: map[string][]fakeStream{
-						"web": {{body: frames(t, "2026-11-03T10:00:00.000000001Z boom"), ends: true}},
+						"web": {{body: frames("2026-11-03T10:00:00.000000001Z boom"), ends: true}},
 					},
 				},
 				pattern("boom", "boom"),

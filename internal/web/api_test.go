@@ -3,16 +3,19 @@ package web
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/csmith/containuum/v3"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,18 +25,26 @@ type fakeDocker struct {
 	logs       []byte
 
 	logsID      string
-	logsOptions container.LogsOptions
+	logsOptions client.ContainerLogsOptions
 }
 
-func (f *fakeDocker) ContainerInspect(_ context.Context, id string) (container.InspectResponse, error) {
+func (f *fakeDocker) ContainerInspect(
+	_ context.Context,
+	id string,
+	_ client.ContainerInspectOptions,
+) (client.ContainerInspectResult, error) {
 	c, ok := f.containers[id]
 	if !ok {
-		return container.InspectResponse{}, cerrdefs.ErrNotFound
+		return client.ContainerInspectResult{}, cerrdefs.ErrNotFound
 	}
-	return c, nil
+	return client.ContainerInspectResult{Container: c}, nil
 }
 
-func (f *fakeDocker) ContainerLogs(_ context.Context, id string, options container.LogsOptions) (io.ReadCloser, error) {
+func (f *fakeDocker) ContainerLogs(
+	_ context.Context,
+	id string,
+	options client.ContainerLogsOptions,
+) (client.ContainerLogsResult, error) {
 	f.logsID = id
 	f.logsOptions = options
 	return io.NopCloser(bytes.NewReader(f.logs)), nil
@@ -41,9 +52,16 @@ func (f *fakeDocker) ContainerLogs(_ context.Context, id string, options contain
 
 func inspectResponse(tty bool) container.InspectResponse {
 	return container.InspectResponse{
-		ContainerJSONBase: &container.ContainerJSONBase{ID: "abc123"},
-		Config:            &container.Config{Tty: tty},
+		ID:     "abc123",
+		Config: &container.Config{Tty: tty},
 	}
+}
+
+func frame(stream stdcopy.StdType, payload string) []byte {
+	res := make([]byte, 8, 8+len(payload))
+	res[0] = byte(stream)
+	binary.BigEndian.PutUint32(res[4:], uint32(len(payload)))
+	return append(res, payload...)
 }
 
 func get(t *testing.T, s *Server, url string) *httptest.ResponseRecorder {
@@ -107,13 +125,12 @@ func TestContainers_emptyBeforeUpdate(t *testing.T) {
 }
 
 func TestLogs_interleavesMultiplexedStreams(t *testing.T) {
-	var buf bytes.Buffer
-	_, _ = stdcopy.NewStdWriter(&buf, stdcopy.Stdout).Write([]byte("2026-11-03T10:00:00Z out\n"))
-	_, _ = stdcopy.NewStdWriter(&buf, stdcopy.Stderr).Write([]byte("2026-11-03T10:00:01Z err\n"))
-
 	docker := &fakeDocker{
 		containers: map[string]container.InspectResponse{"app": inspectResponse(false)},
-		logs:       buf.Bytes(),
+		logs: slices.Concat(
+			frame(stdcopy.Stdout, "2026-11-03T10:00:00Z out\n"),
+			frame(stdcopy.Stderr, "2026-11-03T10:00:01Z err\n"),
+		),
 	}
 
 	rec := get(t, NewServer(docker), "/api/containers/app/logs")
@@ -142,16 +159,16 @@ func TestLogs_options(t *testing.T) {
 	tests := []struct {
 		name  string
 		query string
-		want  container.LogsOptions
+		want  client.ContainerLogsOptions
 	}{
 		{
 			name: "defaults",
-			want: container.LogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true, Tail: "500"},
+			want: client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true, Tail: "500"},
 		},
 		{
 			name:  "all parameters",
 			query: "?tail=all&follow=1&since=15m&until=2026-11-03T10:00:00Z",
-			want: container.LogsOptions{
+			want: client.ContainerLogsOptions{
 				ShowStdout: true,
 				ShowStderr: true,
 				Timestamps: true,
@@ -164,7 +181,7 @@ func TestLogs_options(t *testing.T) {
 		{
 			name:  "numeric tail",
 			query: "?tail=20",
-			want:  container.LogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true, Tail: "20"},
+			want:  client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true, Tail: "20"},
 		},
 	}
 	for _, tt := range tests {

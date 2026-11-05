@@ -5,13 +5,21 @@ import (
 	"io"
 	"strings"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/client"
 )
 
 type Client interface {
-	ContainerInspect(ctx context.Context, containerID string) (container.InspectResponse, error)
-	ContainerLogs(ctx context.Context, containerID string, options container.LogsOptions) (io.ReadCloser, error)
+	ContainerInspect(
+		ctx context.Context,
+		containerID string,
+		options client.ContainerInspectOptions,
+	) (client.ContainerInspectResult, error)
+	ContainerLogs(
+		ctx context.Context,
+		containerID string,
+		options client.ContainerLogsOptions,
+	) (client.ContainerLogsResult, error)
 }
 
 type Stream struct {
@@ -21,22 +29,22 @@ type Stream struct {
 	tty  bool
 }
 
-func Open(ctx context.Context, docker Client, ref string, options container.LogsOptions) (*Stream, error) {
-	inspect, err := docker.ContainerInspect(ctx, ref)
+func Open(ctx context.Context, docker Client, ref string, options client.ContainerLogsOptions) (*Stream, error) {
+	inspect, err := docker.ContainerInspect(ctx, ref, client.ContainerInspectOptions{})
 	if err != nil {
 		return nil, err
 	}
 
-	logs, err := docker.ContainerLogs(ctx, inspect.ID, options)
+	logs, err := docker.ContainerLogs(ctx, inspect.Container.ID, options)
 	if err != nil {
 		return nil, err
 	}
 
 	return &Stream{
 		ReadCloser: logs,
-		ID:         inspect.ID,
-		Name:       strings.TrimPrefix(inspect.Name, "/"),
-		tty:        inspect.Config != nil && inspect.Config.Tty,
+		ID:         inspect.Container.ID,
+		Name:       strings.TrimPrefix(inspect.Container.Name, "/"),
+		tty:        inspect.Container.Config != nil && inspect.Container.Config.Tty,
 	}, nil
 }
 

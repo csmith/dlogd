@@ -16,7 +16,7 @@ import (
 	"github.com/csmith/containuum/v3"
 	"github.com/csmith/envflag/v2"
 	"github.com/csmith/slogflags"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/client"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -42,7 +42,7 @@ func main() {
 		slog.Info("Loaded patterns", "count", len(patterns))
 	}
 
-	docker, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	docker, err := client.New(client.FromEnv)
 	if err != nil {
 		slog.Error("Failed to create docker client", "error", err)
 		os.Exit(1)
