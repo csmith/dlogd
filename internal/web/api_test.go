@@ -24,6 +24,7 @@ type fakeDocker struct {
 	containers map[string]container.InspectResponse
 	logs       []byte
 
+	inspected   []string
 	logsID      string
 	logsOptions client.ContainerLogsOptions
 }
@@ -33,6 +34,7 @@ func (f *fakeDocker) ContainerInspect(
 	id string,
 	_ client.ContainerInspectOptions,
 ) (client.ContainerInspectResult, error) {
+	f.inspected = append(f.inspected, id)
 	c, ok := f.containers[id]
 	if !ok {
 		return client.ContainerInspectResult{}, cerrdefs.ErrNotFound
@@ -55,6 +57,14 @@ func inspectResponse(tty bool) container.InspectResponse {
 		ID:     "abc123",
 		Config: &container.Config{Tty: tty},
 	}
+}
+
+// newAppServer returns a server that knows about a single container named "app"
+// with the ID "abc123".
+func newAppServer(docker *fakeDocker) *Server {
+	s := NewServer(docker)
+	s.UpdateContainers([]containuum.Container{{ID: "abc123", Name: "app"}})
+	return s
 }
 
 func frame(stream stdcopy.StdType, payload string) []byte {
@@ -126,14 +136,14 @@ func TestContainers_emptyBeforeUpdate(t *testing.T) {
 
 func TestLogs_interleavesMultiplexedStreams(t *testing.T) {
 	docker := &fakeDocker{
-		containers: map[string]container.InspectResponse{"app": inspectResponse(false)},
+		containers: map[string]container.InspectResponse{"abc123": inspectResponse(false)},
 		logs: slices.Concat(
 			frame(stdcopy.Stdout, "2026-11-03T10:00:00Z out\n"),
 			frame(stdcopy.Stderr, "2026-11-03T10:00:01Z err\n"),
 		),
 	}
 
-	rec := get(t, NewServer(docker), "/api/containers/app/logs")
+	rec := get(t, newAppServer(docker), "/api/containers/app/logs")
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "text/plain; charset=utf-8", rec.Header().Get("Content-Type"))
 	assert.Equal(t, "2026-11-03T10:00:00Z out\n2026-11-03T10:00:01Z err\n", rec.Body.String())
@@ -143,9 +153,9 @@ func TestLogs_interleavesMultiplexedStreams(t *testing.T) {
 func TestLogs_copiesTTYStreamRaw(t *testing.T) {
 	rec := get(
 		t,
-		NewServer(
+		newAppServer(
 			&fakeDocker{
-				containers: map[string]container.InspectResponse{"app": inspectResponse(true)},
+				containers: map[string]container.InspectResponse{"abc123": inspectResponse(true)},
 				logs:       []byte("2026-11-03T10:00:00Z hello\n"),
 			},
 		),
@@ -189,9 +199,9 @@ func TestLogs_options(t *testing.T) {
 			tt.name,
 			func(t *testing.T) {
 				docker := &fakeDocker{
-					containers: map[string]container.InspectResponse{"app": inspectResponse(true)},
+					containers: map[string]container.InspectResponse{"abc123": inspectResponse(true)},
 				}
-				rec := get(t, NewServer(docker), "/api/containers/app/logs"+tt.query)
+				rec := get(t, newAppServer(docker), "/api/containers/app/logs"+tt.query)
 				require.Equal(t, http.StatusOK, rec.Code)
 				assert.Equal(t, tt.want, docker.logsOptions)
 			},
@@ -205,9 +215,9 @@ func TestLogs_rejectsInvalidParameters(t *testing.T) {
 			query,
 			func(t *testing.T) {
 				docker := &fakeDocker{
-					containers: map[string]container.InspectResponse{"app": inspectResponse(true)},
+					containers: map[string]container.InspectResponse{"abc123": inspectResponse(true)},
 				}
-				rec := get(t, NewServer(docker), "/api/containers/app/logs"+query)
+				rec := get(t, newAppServer(docker), "/api/containers/app/logs"+query)
 				assert.Equal(t, http.StatusBadRequest, rec.Code)
 				assert.Empty(t, docker.logsID)
 			},
@@ -218,6 +228,53 @@ func TestLogs_rejectsInvalidParameters(t *testing.T) {
 func TestLogs_unknownContainer(t *testing.T) {
 	rec := get(t, NewServer(&fakeDocker{}), "/api/containers/missing/logs")
 	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestLogs_resolvesContainerReferences(t *testing.T) {
+	for _, ref := range []string{"abc123", "app", "abc"} {
+		t.Run(
+			ref,
+			func(t *testing.T) {
+				docker := &fakeDocker{
+					containers: map[string]container.InspectResponse{"abc123": inspectResponse(true)},
+				}
+				rec := get(t, newAppServer(docker), "/api/containers/"+ref+"/logs")
+				require.Equal(t, http.StatusOK, rec.Code)
+				assert.Equal(t, "abc123", docker.logsID)
+			},
+		)
+	}
+}
+
+func TestLogs_rejectsAmbiguousIDPrefix(t *testing.T) {
+	docker := &fakeDocker{
+		containers: map[string]container.InspectResponse{"abc123": inspectResponse(true)},
+	}
+	s := NewServer(docker)
+	s.UpdateContainers([]containuum.Container{{ID: "abc123", Name: "app"}, {ID: "abc456", Name: "db"}})
+
+	assert.Equal(t, http.StatusNotFound, get(t, s, "/api/containers/abc/logs").Code)
+	assert.Empty(t, docker.logsID)
+}
+
+func TestLogs_unknownReferencesNeverReachDocker(t *testing.T) {
+	for _, path := range []string{
+		"/api/containers/..%2Fimages%2Fnginx:latest/logs",
+		"/api/containers/..%2Fdistribution%2Fevil.example.com%2Ffoo/logs",
+		"/api/containers/json%2F../logs",
+		"/c/..%2Fimages%2Fnginx:latest",
+		"/c/..%2Fimages%2Fnginx:latest?follow=1",
+	} {
+		t.Run(
+			path,
+			func(t *testing.T) {
+				docker := &fakeDocker{}
+				rec := get(t, newAppServer(docker), path)
+				assert.Equal(t, http.StatusNotFound, rec.Code)
+				assert.Empty(t, docker.inspected)
+			},
+		)
+	}
 }
 
 func TestMetrics_served(t *testing.T) {

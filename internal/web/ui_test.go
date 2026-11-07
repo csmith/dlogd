@@ -31,11 +31,11 @@ func TestLogsPage_rendersEscapedLines(t *testing.T) {
 	inspect := inspectResponse(true)
 	inspect.Name = "/app"
 	docker := &fakeDocker{
-		containers: map[string]container.InspectResponse{"app": inspect},
+		containers: map[string]container.InspectResponse{"abc123": inspect},
 		logs:       []byte("2026-11-03T10:00:00Z <b>hello</b>\n2026-11-03T10:00:01Z bye\n"),
 	}
 
-	rec := get(t, NewServer(docker), "/c/app?tail=20")
+	rec := get(t, newAppServer(docker), "/c/app?tail=20")
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "text/html; charset=utf-8", rec.Header().Get("Content-Type"))
 	body := rec.Body.String()
@@ -48,10 +48,10 @@ func TestLogsPage_rendersEscapedLines(t *testing.T) {
 
 func TestLogsPage_followStreamsFromAPI(t *testing.T) {
 	docker := &fakeDocker{
-		containers: map[string]container.InspectResponse{"app": inspectResponse(false)},
+		containers: map[string]container.InspectResponse{"abc123": inspectResponse(false)},
 	}
 
-	rec := get(t, NewServer(docker), "/c/app?since=15m&follow=1")
+	rec := get(t, newAppServer(docker), "/c/app?since=15m&follow=1")
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), `data-src="/api/containers/abc123/logs?follow=1&amp;since=15m"`)
 	assert.Contains(t, rec.Body.String(), "<script>")
@@ -60,12 +60,12 @@ func TestLogsPage_followStreamsFromAPI(t *testing.T) {
 
 func TestLogsPage_errors(t *testing.T) {
 	docker := &fakeDocker{
-		containers: map[string]container.InspectResponse{"app": inspectResponse(true)},
+		containers: map[string]container.InspectResponse{"abc123": inspectResponse(true)},
 	}
 
-	assert.Equal(t, http.StatusBadRequest, get(t, NewServer(docker), "/c/app?tail=lots").Code)
-	assert.Equal(t, http.StatusNotFound, get(t, NewServer(docker), "/c/missing").Code)
-	assert.Equal(t, http.StatusNotFound, get(t, NewServer(docker), "/c/missing?follow=1").Code)
+	assert.Equal(t, http.StatusBadRequest, get(t, newAppServer(docker), "/c/app?tail=lots").Code)
+	assert.Equal(t, http.StatusNotFound, get(t, newAppServer(docker), "/c/missing").Code)
+	assert.Equal(t, http.StatusNotFound, get(t, newAppServer(docker), "/c/missing?follow=1").Code)
 }
 
 func TestAPI_unknownRouteIsNotHTML(t *testing.T) {

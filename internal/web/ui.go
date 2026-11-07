@@ -42,6 +42,12 @@ func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	id, ok := s.resolveContainer(r.PathValue("container"))
+	if !ok {
+		http.Error(w, "container not found", http.StatusNotFound)
+		return
+	}
+
 	data := map[string]any{
 		"Tail":   r.URL.Query().Get("tail"),
 		"Since":  r.URL.Query().Get("since"),
@@ -51,7 +57,7 @@ func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 	// When following, the page's script streams everything (including the
 	// initial tail) from the API, so nothing is rendered here.
 	if options.Follow {
-		inspect, err := s.docker.ContainerInspect(r.Context(), r.PathValue("container"), client.ContainerInspectOptions{})
+		inspect, err := s.docker.ContainerInspect(r.Context(), id, client.ContainerInspectOptions{})
 		if err != nil {
 			writeDockerError(w, err)
 			return
@@ -62,7 +68,7 @@ func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stream, err := logs.Open(r.Context(), s.docker, r.PathValue("container"), options)
+	stream, err := logs.Open(r.Context(), s.docker, id, options)
 	if err != nil {
 		writeDockerError(w, err)
 		return

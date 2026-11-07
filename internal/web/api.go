@@ -85,7 +85,13 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stream, err := logs.Open(r.Context(), s.docker, r.PathValue("container"), options)
+	id, ok := s.resolveContainer(r.PathValue("container"))
+	if !ok {
+		http.Error(w, "container not found", http.StatusNotFound)
+		return
+	}
+
+	stream, err := logs.Open(r.Context(), s.docker, id, options)
 	if err != nil {
 		writeDockerError(w, err)
 		return
@@ -103,6 +109,41 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	if err := stream.CopyTo(out); err != nil && r.Context().Err() == nil {
 		slog.Debug("Failed to copy logs", "container", stream.ID, "error", err)
 	}
+}
+
+// resolveContainer finds the ID of a known container from a reference given by
+// a client. Like Docker, it accepts a full ID, a name, or an unambiguous ID
+// prefix. Only known IDs are passed on to Docker, as the client doesn't
+// validate references and would let them address other API paths.
+func (s *Server) resolveContainer(ref string) (string, bool) {
+	if ref == "" {
+		return "", false
+	}
+
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+
+	for _, c := range s.containers {
+		if c.ID == ref {
+			return c.ID, true
+		}
+	}
+	for _, c := range s.containers {
+		if c.Name == ref {
+			return c.ID, true
+		}
+	}
+
+	var match string
+	for _, c := range s.containers {
+		if strings.HasPrefix(c.ID, ref) {
+			if match != "" {
+				return "", false
+			}
+			match = c.ID
+		}
+	}
+	return match, match != ""
 }
 
 func (s *Server) filterContainers(r *http.Request) []containuum.Container {
