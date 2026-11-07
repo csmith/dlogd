@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"testing/iotest"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/csmith/containuum/v3"
@@ -23,6 +24,7 @@ import (
 type fakeDocker struct {
 	containers map[string]container.InspectResponse
 	logs       []byte
+	logsErr    error
 
 	inspected   []string
 	logsID      string
@@ -49,7 +51,11 @@ func (f *fakeDocker) ContainerLogs(
 ) (client.ContainerLogsResult, error) {
 	f.logsID = id
 	f.logsOptions = options
-	return io.NopCloser(bytes.NewReader(f.logs)), nil
+	var reader io.Reader = bytes.NewReader(f.logs)
+	if f.logsErr != nil {
+		reader = io.MultiReader(reader, iotest.ErrReader(f.logsErr))
+	}
+	return io.NopCloser(reader), nil
 }
 
 func inspectResponse(tty bool) container.InspectResponse {

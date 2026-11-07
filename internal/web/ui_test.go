@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 
@@ -44,6 +45,24 @@ func TestLogsPage_rendersEscapedLines(t *testing.T) {
 	assert.Contains(t, body, `value="20"`)
 	assert.NotContains(t, body, "<script>")
 	assert.Equal(t, "20", docker.logsOptions.Tail)
+}
+
+func TestLogsPage_keepsLinesReadBeforeAnError(t *testing.T) {
+	rec := get(
+		t,
+		newAppServer(
+			&fakeDocker{
+				containers: map[string]container.InspectResponse{"abc123": inspectResponse(true)},
+				logs:       []byte("2026-11-03T10:00:00Z hello\n2026-11-03T10:00:01Z partial"),
+				logsErr:    errors.New("connection reset"),
+			},
+		),
+		"/c/app",
+	)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `<span class="ts">2026-11-03T10:00:00Z</span> hello</div>`)
+	assert.Contains(t, rec.Body.String(), `<span class="ts">2026-11-03T10:00:01Z</span> partial</div>`)
+	assert.Contains(t, rec.Body.String(), "</html>")
 }
 
 func TestLogsPage_followStreamsFromAPI(t *testing.T) {

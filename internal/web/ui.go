@@ -1,9 +1,12 @@
 package web
 
 import (
-	"bytes"
+	"bufio"
 	"embed"
+	"errors"
 	"html/template"
+	"io"
+	"iter"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -75,32 +78,43 @@ func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = stream.Close() }()
 
-	var buf bytes.Buffer
-	if err := stream.CopyTo(&buf); err != nil {
-		slog.Error("Failed to read logs", "container", stream.ID, "error", err)
-		http.Error(w, "failed to read logs", http.StatusBadGateway)
-		return
-	}
-
-	var lines []logLine
-	for line := range strings.Lines(buf.String()) {
-		timestamp, message, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
-		lines = append(lines, logLine{Timestamp: timestamp, Message: message})
-	}
-
 	data["Name"] = stream.Name
-	data["Lines"] = lines
+	data["Lines"] = streamLines(stream)
 	renderPage(w, "logs.html", data)
 }
 
-func renderPage(w http.ResponseWriter, name string, data any) {
-	var buf bytes.Buffer
-	if err := templates.ExecuteTemplate(&buf, name, data); err != nil {
-		slog.Error("Failed to render page", "template", name, "error", err)
-		http.Error(w, "failed to render page", http.StatusInternalServerError)
-		return
-	}
+// streamLines yields lines from the stream as they're read, so the page can be
+// rendered without holding all the logs in memory.
+func streamLines(stream *logs.Stream) iter.Seq[logLine] {
+	return func(yield func(logLine) bool) {
+		pr, pw := io.Pipe()
+		defer func() { _ = pr.Close() }()
+		go func() { _ = pw.CloseWithError(stream.CopyTo(pw)) }()
 
+		reader := bufio.NewReader(pr)
+		for {
+			line, err := reader.ReadString('\n')
+			if line != "" {
+				timestamp, message, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+				if !yield(logLine{Timestamp: timestamp, Message: message}) {
+					return
+				}
+			}
+			if err != nil {
+				if !errors.Is(err, io.EOF) {
+					slog.Error("Failed to read logs", "container", stream.ID, "error", err)
+				}
+				return
+			}
+		}
+	}
+}
+
+// renderPage writes the template straight to the response, as the logs page can
+// be very large. An error part way through can only be logged.
+func renderPage(w http.ResponseWriter, name string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write(buf.Bytes())
+	if err := templates.ExecuteTemplate(w, name, data); err != nil {
+		slog.Error("Failed to render page", "template", name, "error", err)
+	}
 }
