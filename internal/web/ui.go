@@ -72,7 +72,7 @@ func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		data["Name"] = strings.TrimPrefix(inspect.Container.Name, "/")
-		data["StreamURL"] = "/api/containers/" + url.PathEscape(inspect.Container.ID) + "/logs?" + r.URL.Query().Encode()
+		data["StreamURL"] = "/c/" + url.PathEscape(inspect.Container.ID) + "/logs?" + r.URL.Query().Encode()
 		renderPage(w, "logs.html", data)
 		return
 	}

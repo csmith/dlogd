@@ -5,7 +5,8 @@ with `curl` or by tools that don't want to deal with streaming JSON. It can also
 count log lines matching configured patterns, and expose the counts as
 Prometheus metrics.
 
-It has no authentication, so it should only be exposed on a trusted network.
+The web UI needs a login and the API needs an access token, both from an OpenID
+Connect provider such as Pocket ID. `/metrics` needs neither.
 
 ## Configuration
 
@@ -19,6 +20,21 @@ recommended over mounting the Docker socket directly.
 | `PATTERNS`   | `-patterns`   |         | File or directory of log patterns to count   |
 | `LOG_LEVEL`  | `-log.level`  | `info`  | Lowest level of logs to output               |
 | `LOG_FORMAT` | `-log.format` | `text`  | Log format: `text` or `json`                 |
+
+### Authentication
+
+| Env var              | Flag                  | Default               | Description                                                      |
+|----------------------|-----------------------|-----------------------|------------------------------------------------------------------|
+| `URL`                | `-url`                |                       | dlogd's public URL, such as `https://dlogd.example.com`          |
+| `OIDC_ISSUER`        | `-oidc-issuer`        | `https://id.929w.net` | OpenID Connect issuer that logins and API tokens come from       |
+| `OIDC_CLIENT_ID`     | `-oidc-client-id`     |                       | Client ID for web logins                                         |
+| `OIDC_CLIENT_SECRET` | `-oidc-client-secret` |                       | Client secret for web logins                                     |
+| `OIDC_SESSION_KEY`   | `-oidc-session-key`   |                       | At least 32 characters; signs session cookies                    |
+| `NO_LOGIN`           | `-no-login`           | `false`               | Serve everything without a login or token, e.g. for local runs   |
+
+All but `OIDC_ISSUER` are required unless `NO_LOGIN` is set. Register
+`<URL>/auth/callback` as the client's callback URL. Changing the session key logs
+everyone out; otherwise a login lasts until 05:00 UK time.
 
 ## Metrics
 
@@ -65,6 +81,11 @@ new lines as they arrive.
 
 ## API
 
+Requests need an access token from the issuer, with dlogd's `URL` in its
+audience, sent as `Authorization: Bearer <token>`. With Pocket ID, a client gets
+one with the client credentials grant, passing `resource=<URL>`. Any valid token
+gives full access.
+
 ### `GET /api/containers`
 
 Lists all containers, including stopped ones, as JSON:
@@ -87,7 +108,3 @@ an RFC3339 timestamp. stdout and stderr are interleaved.
 | `since`   |         | Only lines after this time: RFC3339, or a duration such as `15m` |
 | `until`   |         | Only lines before this time: RFC3339, or a duration              |
 | `follow`  | `false` | Keep streaming new lines until the container stops               |
-
-```sh
-curl 'http://dlogd:8080/api/containers/web-1/logs?since=1h&tail=all'
-```

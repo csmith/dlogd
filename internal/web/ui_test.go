@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/csmith/containuum/v3"
+	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,14 +66,14 @@ func TestLogsPage_keepsLinesReadBeforeAnError(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "</html>")
 }
 
-func TestLogsPage_followStreamsFromAPI(t *testing.T) {
+func TestLogsPage_followStreamsFromLogsRoute(t *testing.T) {
 	docker := &fakeDocker{
 		containers: map[string]container.InspectResponse{"abc123": inspectResponse(false)},
 	}
 
 	rec := get(t, newAppServer(docker), "/c/app?since=15m&follow=1")
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), `data-src="/api/containers/abc123/logs?follow=1&amp;since=15m"`)
+	assert.Contains(t, rec.Body.String(), `data-src="/c/abc123/logs?follow=1&amp;since=15m"`)
 	assert.Contains(t, rec.Body.String(), "<script>")
 	assert.Empty(t, docker.logsID)
 }
@@ -103,4 +104,17 @@ func TestStatic_servesIcons(t *testing.T) {
 	png := get(t, s, "/static/icon.png")
 	require.Equal(t, http.StatusOK, png.Code)
 	assert.Equal(t, "image/png", png.Header().Get("Content-Type"))
+}
+
+func TestLogsStream_servesPlainText(t *testing.T) {
+	docker := &fakeDocker{
+		containers: map[string]container.InspectResponse{"abc123": inspectResponse(false)},
+		logs:       frame(stdcopy.Stdout, "2026-11-03T10:00:00Z out\n"),
+	}
+
+	rec := get(t, newAppServer(docker), "/c/app/logs?tail=all")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "text/plain; charset=utf-8", rec.Header().Get("Content-Type"))
+	assert.Equal(t, "2026-11-03T10:00:00Z out\n", rec.Body.String())
+	assert.Equal(t, "abc123", docker.logsID)
 }

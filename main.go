@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"chameth.com/dlogd/internal/auth"
 	"chameth.com/dlogd/internal/logs"
 	"chameth.com/dlogd/internal/web"
 	"github.com/csmith/containuum/v3"
@@ -23,6 +24,25 @@ import (
 var (
 	address      = flag.String("address", ":8080", "Address to listen on")
 	patternsPath = flag.String("patterns", "", "Path to a file or directory of log patterns to count as metrics")
+
+	publicURL = flag.String(
+		"url",
+		"",
+		"Public URL of dlogd: the base of the login callback, and the audience of API tokens",
+	)
+	oidcIssuer = flag.String(
+		"oidc-issuer",
+		"https://id.929w.net",
+		"OpenID Connect issuer that web logins and API tokens come from",
+	)
+	oidcClientID     = flag.String("oidc-client-id", "", "OpenID Connect client ID for web logins")
+	oidcClientSecret = flag.String("oidc-client-secret", "", "OpenID Connect client secret for web logins")
+	oidcSessionKey   = flag.String(
+		"oidc-session-key",
+		"",
+		"Key that signs login session cookies, at least 32 characters; changing it logs everyone out",
+	)
+	noLogin = flag.Bool("no-login", false, "Serve the web UI and API without requiring a login or token")
 )
 
 func main() {
@@ -50,6 +70,26 @@ func main() {
 	defer func() { _ = docker.Close() }()
 
 	server := web.NewServer(docker)
+	handler := server.Handler()
+	if *noLogin {
+		slog.Warn("Serving the web UI and API without a login")
+	} else {
+		login, err := auth.New(
+			auth.Config{
+				Issuer:       *oidcIssuer,
+				ClientID:     *oidcClientID,
+				ClientSecret: *oidcClientSecret,
+				SessionKey:   *oidcSessionKey,
+				URL:          *publicURL,
+			},
+			"/metrics",
+		)
+		if err != nil {
+			slog.Error("Failed to set up login", "error", err)
+			os.Exit(1)
+		}
+		handler = login.Wrap(handler)
+	}
 	counter := logs.NewCounter(docker, patterns, prometheus.DefaultRegisterer)
 
 	go func() {
@@ -70,7 +110,7 @@ func main() {
 
 	httpServer := &http.Server{
 		Addr:              *address,
-		Handler:           server.Handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}

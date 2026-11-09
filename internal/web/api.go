@@ -38,6 +38,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/containers/{container}/logs", s.handleLogs)
 	mux.HandleFunc("GET /{$}", s.handleContainersPage)
 	mux.HandleFunc("GET /c/{container}", s.handleLogsPage)
+	// The logs page streams from here when following. It is the API's handler
+	// outside /api/, so a browser can reach it with a login rather than a token.
+	mux.HandleFunc("GET /c/{container}/logs", s.handleLogs)
 	mux.Handle("GET /static/", http.FileServerFS(staticFiles))
 	mux.Handle("GET /metrics", promhttp.Handler())
 	return mux
