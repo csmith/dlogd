@@ -21,6 +21,12 @@ var templateFiles embed.FS
 
 var templates = template.Must(template.ParseFS(templateFiles, "templates/*.html"))
 
+// Paths in the embedded FS keep their "static/" prefix, so it can be served
+// from the root and requests for /static/... map straight onto it.
+//
+//go:embed static
+var staticFiles embed.FS
+
 func (s *Server) handleContainersPage(w http.ResponseWriter, r *http.Request) {
 	renderPage(
 		w,

@@ -38,6 +38,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/containers/{container}/logs", s.handleLogs)
 	mux.HandleFunc("GET /{$}", s.handleContainersPage)
 	mux.HandleFunc("GET /c/{container}", s.handleLogsPage)
+	mux.Handle("GET /static/", http.FileServerFS(staticFiles))
 	mux.Handle("GET /metrics", promhttp.Handler())
 	return mux
 }

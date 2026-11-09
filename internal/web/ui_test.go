@@ -92,3 +92,15 @@ func TestAPI_unknownRouteIsNotHTML(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 	assert.NotContains(t, rec.Header().Get("Content-Type"), "html")
 }
+
+func TestStatic_servesIcons(t *testing.T) {
+	s := NewServer(&fakeDocker{})
+
+	svg := get(t, s, "/static/icon.svg")
+	require.Equal(t, http.StatusOK, svg.Code)
+	assert.Equal(t, "image/svg+xml", svg.Header().Get("Content-Type"))
+
+	png := get(t, s, "/static/icon.png")
+	require.Equal(t, http.StatusOK, png.Code)
+	assert.Equal(t, "image/png", png.Header().Get("Content-Type"))
+}
