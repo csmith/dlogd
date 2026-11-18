@@ -9,7 +9,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /dlogd .; \
     go run github.com/google/go-licenses@latest save ./... --save_path=/notices;
 
-FROM ghcr.io/greboid/dockerbase/nonroot:1.20261020.0
+FROM ghcr.io/greboid/dockerbase/nonroot:1.20261020.1
 COPY --from=build /dlogd /dlogd
 COPY --from=build /notices /notices
 ENTRYPOINT ["/dlogd"]
