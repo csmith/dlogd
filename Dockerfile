@@ -7,7 +7,8 @@ COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod \
     set -eux; \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /dlogd .; \
-    go run github.com/google/go-licenses@latest save ./... --save_path=/notices;
+    mkdir /notices; \
+    go tool gocredits -skip-missing . > /notices/CREDITS;
 
 FROM ghcr.io/greboid/dockerbase/nonroot:1.20261022.0
 COPY --from=build /dlogd /dlogd
