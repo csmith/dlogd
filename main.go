@@ -19,11 +19,13 @@ import (
 	"github.com/csmith/slogflags"
 	"github.com/moby/moby/client"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 var (
-	address      = flag.String("address", ":8080", "Address to listen on")
-	patternsPath = flag.String("patterns", "", "Path to a file or directory of log patterns to count as metrics")
+	address        = flag.String("address", ":8080", "Address to serve the web UI and API on")
+	metricsAddress = flag.String("metrics-address", ":9090", "Address to serve Prometheus metrics on")
+	patternsPath   = flag.String("patterns", "", "Path to a file or directory of log patterns to count as metrics")
 
 	publicURL = flag.String(
 		"url",
@@ -82,7 +84,6 @@ func main() {
 				SessionKey:   *oidcSessionKey,
 				URL:          *publicURL,
 			},
-			"/metrics",
 		)
 		if err != nil {
 			slog.Error("Failed to set up login", "error", err)
@@ -108,8 +109,14 @@ func main() {
 		}
 	}()
 
-	httpServer := &http.Server{
-		Addr:              *address,
+	go serve(ctx, "metrics", *metricsAddress, promhttp.Handler())
+	serve(ctx, "web", *address, handler)
+}
+
+// serve runs an HTTP server until ctx is done, exiting the process if it fails.
+func serve(ctx context.Context, name, address string, handler http.Handler) {
+	server := &http.Server{
+		Addr:              address,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -119,12 +126,12 @@ func main() {
 		<-ctx.Done()
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer shutdownCancel()
-		_ = httpServer.Shutdown(shutdownCtx)
+		_ = server.Shutdown(shutdownCtx)
 	}()
 
-	slog.Info("Listening", "address", *address)
-	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		slog.Error("Server failed", "error", err)
+	slog.Info("Listening", "server", name, "address", address)
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		slog.Error("Server failed", "server", name, "error", err)
 		os.Exit(1)
 	}
 }

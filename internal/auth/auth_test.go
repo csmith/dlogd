@@ -161,7 +161,6 @@ func newHarness(t *testing.T) *harness {
 			SessionKey:   strings.Repeat("k", 32),
 			URL:          testBase + "/",
 		},
-		"/metrics",
 	)
 	require.NoError(t, err)
 
@@ -310,13 +309,13 @@ func TestNextReset_acrossClockChanges(t *testing.T) {
 func TestLogin_exemptPaths(t *testing.T) {
 	h := newHarness(t)
 
-	for _, p := range []string{"/static/icon.svg", "/static", "/metrics"} {
+	for _, p := range []string{"/static/icon.svg", "/static"} {
 		assert.Equal(t, http.StatusOK, h.do(http.MethodGet, p).Code, p)
 	}
-	for _, p := range []string{"/", "/c/web-1", "/c/web-1/logs", "/metrics/x", "/staticfoo", "/static/../c/web-1"} {
+	for _, p := range []string{"/", "/c/web-1", "/c/web-1/logs", "/metrics", "/staticfoo", "/static/../c/web-1"} {
 		assert.Equal(t, http.StatusFound, h.do(http.MethodGet, p).Code, p)
 	}
-	assert.Equal(t, http.StatusFound, h.do(http.MethodGet, "/c/%2E%2E%2Fmetrics").Code)
+	assert.Equal(t, http.StatusFound, h.do(http.MethodGet, "/static/..%2Fc%2Fweb-1").Code)
 }
 
 func TestLogin_nonNavigationIsNotRedirected(t *testing.T) {

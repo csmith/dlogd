@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -54,7 +53,6 @@ type Login struct {
 	key          []byte
 	base         string
 	london       *time.Location
-	exempt       []string
 	now          func() time.Time
 	// provider finds the issuer, its endpoints and its signing keys.
 	provider func(context.Context) (issuer string, endpoint oauth2.Endpoint, keys oidc.KeySet, err error)
@@ -71,8 +69,8 @@ type discovery struct {
 }
 
 // New checks cfg and returns a Login that requires it on everything except
-// /static/, CallbackPath and the exempt paths, which are matched exactly.
-func New(cfg Config, exempt ...string) (*Login, error) {
+// /static/ and CallbackPath.
+func New(cfg Config) (*Login, error) {
 	if cfg.ClientID == "" || cfg.ClientSecret == "" {
 		return nil, errors.New("the OIDC client ID and secret must both be set")
 	}
@@ -96,7 +94,6 @@ func New(cfg Config, exempt ...string) (*Login, error) {
 		key:          []byte(cfg.SessionKey),
 		base:         base,
 		london:       london,
-		exempt:       exempt,
 		now:          time.Now,
 		provider: func(ctx context.Context) (string, oauth2.Endpoint, oidc.KeySet, error) {
 			return discoverProvider(ctx, cfg.Issuer)
@@ -123,7 +120,7 @@ func (l *Login) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
 			switch {
-			case l.isExempt(r.URL):
+			case isExempt(r.URL):
 				next.ServeHTTP(w, r)
 			case r.URL.Path == CallbackPath && r.URL.EscapedPath() == CallbackPath:
 				if r.Method != http.MethodGet {
@@ -146,13 +143,13 @@ func (l *Login) Wrap(next http.Handler) http.Handler {
 }
 
 // isExempt and isAPI require both paths canonical, since the mux routes on the
-// escaped one: "/c/%2E%2E%2Fmetrics" must not pass as "/metrics".
-func (l *Login) isExempt(u *url.URL) bool {
-	return l.exemptPath(u.Path) && l.exemptPath(u.EscapedPath())
+// escaped one: "/static/..%2Fc%2Fweb-1" must not pass as under "/static".
+func isExempt(u *url.URL) bool {
+	return exemptPath(u.Path) && exemptPath(u.EscapedPath())
 }
 
-func (l *Login) exemptPath(p string) bool {
-	return canonical(p) && (under(p, "/static") || slices.Contains(l.exempt, p))
+func exemptPath(p string) bool {
+	return canonical(p) && under(p, "/static")
 }
 
 func isAPI(u *url.URL) bool {

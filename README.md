@@ -6,7 +6,8 @@ count log lines matching configured patterns, and expose the counts as
 Prometheus metrics.
 
 The web UI needs a login and the API needs an access token, both from an OpenID
-Connect provider such as Pocket ID. `/metrics` needs neither.
+Connect provider such as Pocket ID. Metrics are served without either, on a
+separate port.
 
 ## Configuration
 
@@ -14,12 +15,13 @@ dlogd connects to Docker using the standard Docker environment variables
 (`DOCKER_HOST`, etc.). Pointing `DOCKER_HOST` at a read-only socket proxy is
 recommended over mounting the Docker socket directly.
 
-| Env var      | Flag          | Default | Description                                  |
-|--------------|---------------|---------|----------------------------------------------|
-| `ADDRESS`    | `-address`    | `:8080` | Address to listen on                         |
-| `PATTERNS`   | `-patterns`   |         | File or directory of log patterns to count   |
-| `LOG_LEVEL`  | `-log.level`  | `info`  | Lowest level of logs to output               |
-| `LOG_FORMAT` | `-log.format` | `text`  | Log format: `text` or `json`                 |
+| Env var           | Flag               | Default | Description                                |
+|-------------------|--------------------|---------|--------------------------------------------|
+| `ADDRESS`         | `-address`         | `:8080` | Address to serve the web UI and API on     |
+| `METRICS_ADDRESS` | `-metrics-address` | `:9090` | Address to serve Prometheus metrics on     |
+| `PATTERNS`        | `-patterns`        |         | File or directory of log patterns to count |
+| `LOG_LEVEL`       | `-log.level`       | `info`  | Lowest level of logs to output             |
+| `LOG_FORMAT`      | `-log.format`      | `text`  | Log format: `text` or `json`               |
 
 ### Authentication
 
@@ -38,8 +40,10 @@ everyone out; otherwise a login lasts until 05:00 UK time.
 
 ## Metrics
 
-`/metrics` exposes Prometheus metrics, including a count of the log lines
-matching each pattern in each container:
+`/metrics` on `METRICS_ADDRESS` exposes Prometheus metrics, including a count of
+the log lines matching each pattern in each container. It has no authentication,
+so keep that port reachable only by the scraper, such as on an internal container
+network:
 
 ```
 dlogd_log_matches_total{pattern="errors",container="web-1"} 3

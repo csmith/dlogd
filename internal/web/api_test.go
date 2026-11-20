@@ -283,8 +283,8 @@ func TestLogs_unknownReferencesNeverReachDocker(t *testing.T) {
 	}
 }
 
-func TestMetrics_served(t *testing.T) {
+func TestMetrics_notServed(t *testing.T) {
 	rec := get(t, NewServer(&fakeDocker{}), "/metrics")
 
-	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, http.StatusNotFound, rec.Code)
 }

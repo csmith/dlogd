@@ -16,7 +16,6 @@ import (
 	"github.com/containerd/errdefs"
 	"github.com/csmith/containuum/v3"
 	"github.com/moby/moby/client"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 const defaultTail = "500"
@@ -42,7 +41,6 @@ func (s *Server) Handler() http.Handler {
 	// outside /api/, so a browser can reach it with a login rather than a token.
 	mux.HandleFunc("GET /c/{container}/logs", s.handleLogs)
 	mux.Handle("GET /static/", http.FileServerFS(staticFiles))
-	mux.Handle("GET /metrics", promhttp.Handler())
 	return mux
 }
 
