@@ -13,6 +13,7 @@ import (
 
 	"chameth.com/dlogd/internal/logs"
 	"chameth.com/dlogd/internal/web"
+	xhttp "chameth.com/x/http"
 	"chameth.com/x/oidc"
 	"github.com/csmith/containuum/v3"
 	"github.com/csmith/envflag/v2"
@@ -117,22 +118,8 @@ func main() {
 
 // serve runs an HTTP server until ctx is done, exiting the process if it fails.
 func serve(ctx context.Context, name, address string, handler http.Handler) {
-	server := &http.Server{
-		Addr:              address,
-		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       120 * time.Second,
-	}
-
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer shutdownCancel()
-		_ = server.Shutdown(shutdownCtx)
-	}()
-
 	slog.Info("Listening", "server", name, "address", address)
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := xhttp.ListenAndServe(ctx, &http.Server{Addr: address, Handler: handler}); err != nil {
 		slog.Error("Server failed", "server", name, "error", err)
 		os.Exit(1)
 	}
