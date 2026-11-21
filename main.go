@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"time"
 
-	"chameth.com/dlogd/internal/auth"
 	"chameth.com/dlogd/internal/logs"
 	"chameth.com/dlogd/internal/web"
+	"chameth.com/x/oidc"
 	"github.com/csmith/containuum/v3"
 	"github.com/csmith/envflag/v2"
 	"github.com/csmith/slogflags"
@@ -76,13 +76,15 @@ func main() {
 	if *noLogin {
 		slog.Warn("Serving the web UI and API without a login")
 	} else {
-		login, err := auth.New(
-			auth.Config{
-				Issuer:       *oidcIssuer,
-				ClientID:     *oidcClientID,
-				ClientSecret: *oidcClientSecret,
-				SessionKey:   *oidcSessionKey,
-				URL:          *publicURL,
+		login, err := oidc.NewBrowserLogin(
+			oidc.BrowserLoginConfig{
+				Issuer:         *oidcIssuer,
+				ClientID:       *oidcClientID,
+				ClientSecret:   *oidcClientSecret,
+				SessionKey:     *oidcSessionKey,
+				BaseURL:        *publicURL,
+				ExemptPrefixes: []string{"/static"},
+				BearerPrefix:   "/api",
 			},
 		)
 		if err != nil {
