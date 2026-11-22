@@ -7,11 +7,28 @@
   <button>Show</button>
 </form>
 <div id="logs"{{with .StreamURL}} data-src="{{.}}"{{end}}>
-{{- range .Lines}}<div><span class="ts">{{.Timestamp}}</span> {{.Message}}</div>{{end -}}
+{{- range .Lines}}<div><span class="ts">{{.Timestamp}}</span> {{linkify .Message}}</div>{{end -}}
 </div>
 {{if .StreamURL}}
 <script>
   const logs = document.getElementById("logs");
+  const urlPattern = /https?:\/\/[^\s"'<>\\`]+/g;
+
+  function linkify(message) {
+    const nodes = [];
+    let last = 0;
+    for (const match of message.matchAll(urlPattern)) {
+      const url = match[0].replace(/[.,;:!?)\]}]+$/, "");
+      const a = document.createElement("a");
+      a.href = url;
+      a.rel = "noreferrer";
+      a.textContent = url;
+      nodes.push(message.slice(last, match.index), a);
+      last = match.index + url.length;
+    }
+    nodes.push(message.slice(last));
+    return nodes;
+  }
 
   function append(line) {
     const i = line.indexOf(" ");
@@ -19,7 +36,7 @@
     const ts = document.createElement("span");
     ts.className = "ts";
     ts.textContent = i < 0 ? line : line.slice(0, i);
-    div.append(ts, i < 0 ? "" : line.slice(i));
+    div.append(ts, ...(i < 0 ? [] : linkify(line.slice(i))));
     logs.append(div);
   }
 

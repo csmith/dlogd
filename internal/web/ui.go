@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"embed"
 	"errors"
+	"html"
 	"html/template"
 	"io"
 	"iter"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"chameth.com/dlogd/internal/logs"
@@ -19,7 +21,31 @@ import (
 //go:embed templates/*.html
 var templateFiles embed.FS
 
-var templates = template.Must(template.ParseFS(templateFiles, "templates/*.html"))
+var templates = template.Must(
+	template.New("").Funcs(template.FuncMap{"linkify": linkify}).ParseFS(templateFiles, "templates/*.html"),
+)
+
+// urlPattern matches http(s) URLs up to whitespace or a character that's more
+// likely to be quoting the URL than part of it. It must match the pattern used
+// by the logs page's script.
+var urlPattern = regexp.MustCompile(`https?://[^\s"'<>\\` + "`" + `]+`)
+
+// linkify escapes the message and turns any URLs in it into links. Trailing
+// punctuation is left out of the link, as it usually ends a sentence.
+func linkify(message string) template.HTML {
+	var b strings.Builder
+	last := 0
+	for _, match := range urlPattern.FindAllStringIndex(message, -1) {
+		start, end := match[0], match[1]
+		end = start + len(strings.TrimRight(message[start:end], ".,;:!?)]}"))
+		b.WriteString(html.EscapeString(message[last:start]))
+		link := html.EscapeString(message[start:end])
+		b.WriteString(`<a href="` + link + `" rel="noreferrer">` + link + `</a>`)
+		last = end
+	}
+	b.WriteString(html.EscapeString(message[last:]))
+	return template.HTML(b.String())
+}
 
 // Paths in the embedded FS keep their "static/" prefix, so it can be served
 // from the root and requests for /static/... map straight onto it.

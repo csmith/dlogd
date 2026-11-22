@@ -118,3 +118,45 @@ func TestLogsStream_servesPlainText(t *testing.T) {
 	assert.Equal(t, "2026-11-03T10:00:00Z out\n", rec.Body.String())
 	assert.Equal(t, "abc123", docker.logsID)
 }
+
+func TestLinkify(t *testing.T) {
+	link := func(url string) string {
+		return `<a href="` + url + `" rel="noreferrer">` + url + `</a>`
+	}
+	tests := []struct {
+		name    string
+		message string
+		want    string
+	}{
+		{
+			name:    "no urls",
+			message: `a <b> & c`,
+			want:    `a &lt;b&gt; &amp; c`,
+		},
+		{
+			name:    "quoted in a logfmt value",
+			message: `msg="go to: https://login.example.com/a/xyz" component=ts`,
+			want:    `msg=&#34;go to: ` + link("https://login.example.com/a/xyz") + `&#34; component=ts`,
+		},
+		{
+			name:    "escaped quote in json",
+			message: `{"msg":"see \"https://example.com/x?a=1&b=2\""}`,
+			want:    `{&#34;msg&#34;:&#34;see \&#34;` + link("https://example.com/x?a=1&amp;b=2") + `\&#34;&#34;}`,
+		},
+		{
+			name:    "trailing punctuation",
+			message: `see http://example.com/a. or (https://example.com/b), ok`,
+			want:    `see ` + link("http://example.com/a") + `. or (` + link("https://example.com/b") + `), ok`,
+		},
+		{
+			name:    "other schemes",
+			message: `javascript:alert(1) ftp://example.com`,
+			want:    `javascript:alert(1) ftp://example.com`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, string(linkify(tt.message)))
+		})
+	}
+}
