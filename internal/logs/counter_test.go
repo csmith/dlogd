@@ -235,7 +235,11 @@ func TestCounter_onlyFollowsRunningContainersWithPatterns(t *testing.T) {
 			limited.Container = regexp.MustCompile("^web-")
 			counter, _ := newTestCounter(docker, limited)
 
-			counter.UpdateContainers(t.Context(), []containuum.Container{running("web-1"), stopped("web-2"), running("db")})
+			counter.UpdateContainers(t.Context(), []containuum.Container{
+				running("web-1"),
+				stopped("web-2"),
+				running("db"),
+			})
 			synctest.Wait()
 
 			assert.Len(t, docker.since("web-1"), 1)
@@ -253,11 +257,13 @@ func TestCounter_countsMatchingLinesOncePerPattern(t *testing.T) {
 			counter, registry := newTestCounter(
 				&fakeDocker{
 					streams: map[string][]fakeStream{
-						"web": {{body: frames(
-							"2026-11-03T10:00:00.000000001Z boom boom\n",
-							"2026-11-03T10:00:01.000000001Z boom again\n",
-							"2026-11-03T10:00:02.000000001Z all fine\n",
-						)}},
+						"web": {{
+							body: frames(
+								"2026-11-03T10:00:00.000000001Z boom boom\n",
+								"2026-11-03T10:00:01.000000001Z boom again\n",
+								"2026-11-03T10:00:02.000000001Z all fine\n",
+							),
+						}},
 					},
 				},
 				pattern("boom", "^boom"),

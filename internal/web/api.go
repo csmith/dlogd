@@ -186,7 +186,9 @@ func logsOptions(r *http.Request) (client.ContainerLogsOptions, error) {
 	for _, param := range []string{"since", "until"} {
 		if v := query.Get(param); v != "" {
 			if !validTime(v) {
-				return client.ContainerLogsOptions{}, errors.New(param + " must be an RFC3339 time or a duration such as 15m")
+				return client.ContainerLogsOptions{}, errors.New(
+					param + " must be an RFC3339 time or a duration such as 15m",
+				)
 			}
 		}
 	}

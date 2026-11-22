@@ -22,8 +22,7 @@ type Pattern struct {
 }
 
 func (p Pattern) appliesTo(c containuum.Container) bool {
-	return (p.Container == nil || p.Container.MatchString(c.Name)) &&
-		(p.Image == nil || p.Image.MatchString(c.Image))
+	return (p.Container == nil || p.Container.MatchString(c.Name)) && (p.Image == nil || p.Image.MatchString(c.Image))
 }
 
 // LoadPatterns reads patterns from a YAML file, or from every .yml and .yaml
