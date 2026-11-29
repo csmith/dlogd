@@ -1,5 +1,11 @@
 # dlogd
 
+> [!CAUTION]
+> This code was written entirely by LLMs and hasn't been reviewed by a
+> human. I think it's worth releasing because it does something useful,
+> and I use it regularly myself. It works for how I use it, but I offer
+> no guarantees beyond that.
+
 dlogd serves Docker container logs as plain text over HTTP, so they can be read
 with `curl` or by tools that don't want to deal with streaming JSON. It can also
 count log lines matching configured patterns, and expose the counts as
