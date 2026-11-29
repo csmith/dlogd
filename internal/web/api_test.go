@@ -69,7 +69,9 @@ func inspectResponse(tty bool) container.InspectResponse {
 // with the ID "abc123".
 func newAppServer(docker *fakeDocker) *Server {
 	s := NewServer(docker)
-	s.UpdateContainers([]containuum.Container{{ID: "abc123", Name: "app"}})
+	s.UpdateContainers([]containuum.Container{
+		{ID: "abc123", Name: "app"},
+	})
 	return s
 }
 
@@ -108,11 +110,26 @@ func TestContainers_filtersAndSorts(t *testing.T) {
 		query string
 		want  []string
 	}{
-		{"", []string{"1", "2", "3"}},
-		{"?name=web", []string{"1", "3"}},
-		{"?image=NGINX", []string{"3"}},
-		{"?name=web&image=app", []string{"1"}},
-		{"?name=nothing", []string{}},
+		{
+			"",
+			[]string{"1", "2", "3"},
+		},
+		{
+			"?name=web",
+			[]string{"1", "3"},
+		},
+		{
+			"?image=NGINX",
+			[]string{"3"},
+		},
+		{
+			"?name=web&image=app",
+			[]string{"1"},
+		},
+		{
+			"?name=nothing",
+			[]string{},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(
@@ -257,7 +274,10 @@ func TestLogs_rejectsAmbiguousIDPrefix(t *testing.T) {
 		containers: map[string]container.InspectResponse{"abc123": inspectResponse(true)},
 	}
 	s := NewServer(docker)
-	s.UpdateContainers([]containuum.Container{{ID: "abc123", Name: "app"}, {ID: "abc456", Name: "db"}})
+	s.UpdateContainers([]containuum.Container{
+		{ID: "abc123", Name: "app"},
+		{ID: "abc456", Name: "db"},
+	})
 
 	assert.Equal(t, http.StatusNotFound, get(t, s, "/api/containers/abc/logs").Code)
 	assert.Empty(t, docker.logsID)

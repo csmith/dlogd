@@ -287,7 +287,9 @@ func TestCounter_handlesTTYStreams(t *testing.T) {
 				&fakeDocker{
 					tty: true,
 					streams: map[string][]fakeStream{
-						"web": {{body: []byte("2026-11-03T10:00:00.000000001Z boom\r\n")}},
+						"web": {
+							{body: []byte("2026-11-03T10:00:00.000000001Z boom\r\n")},
+						},
 					},
 				},
 				pattern("boom", "^boom$"),
@@ -365,7 +367,9 @@ func TestCounter_backsOffWhileStreamsFail(t *testing.T) {
 			for i := range failures {
 				failures[i].err = errors.New("docker is unavailable")
 			}
-			docker := &fakeDocker{streams: map[string][]fakeStream{"web": failures}}
+			docker := &fakeDocker{
+				streams: map[string][]fakeStream{"web": failures},
+			}
 			counter, _ := newTestCounter(docker, pattern("boom", "boom"))
 
 			counter.UpdateContainers(t.Context(), []containuum.Container{running("web")})
@@ -432,15 +436,23 @@ func TestCounter_recreatedContainerKeepsCounterButStartsAfresh(t *testing.T) {
 			start := time.Now().UTC().Format(time.RFC3339Nano)
 			docker := &fakeDocker{
 				streams: map[string][]fakeStream{
-					"old": {{body: frames("2026-11-03T10:00:00.000000001Z boom\n")}},
-					"new": {{body: frames("2026-11-03T10:10:00.000000001Z boom\n")}},
+					"old": {
+						{body: frames("2026-11-03T10:00:00.000000001Z boom\n")},
+					},
+					"new": {
+						{body: frames("2026-11-03T10:10:00.000000001Z boom\n")},
+					},
 				},
 			}
 			counter, registry := newTestCounter(docker, pattern("boom", "boom"))
 
-			counter.UpdateContainers(t.Context(), []containuum.Container{{ID: "old", Name: "web", State: "running"}})
+			counter.UpdateContainers(t.Context(), []containuum.Container{
+				{ID: "old", Name: "web", State: "running"},
+			})
 			synctest.Wait()
-			counter.UpdateContainers(t.Context(), []containuum.Container{{ID: "new", Name: "web", State: "running"}})
+			counter.UpdateContainers(t.Context(), []containuum.Container{
+				{ID: "new", Name: "web", State: "running"},
+			})
 			synctest.Wait()
 
 			assert.Equal(t, map[string]float64{"boom/web": 2}, counts(t, registry))
@@ -463,9 +475,13 @@ func TestCounter_renamedContainerMovesToNewSeriesWithoutRecounting(t *testing.T)
 			}
 			counter, registry := newTestCounter(docker, pattern("boom", "boom"))
 
-			counter.UpdateContainers(t.Context(), []containuum.Container{{ID: "id", Name: "before", State: "running"}})
+			counter.UpdateContainers(t.Context(), []containuum.Container{
+				{ID: "id", Name: "before", State: "running"},
+			})
 			synctest.Wait()
-			counter.UpdateContainers(t.Context(), []containuum.Container{{ID: "id", Name: "after", State: "running"}})
+			counter.UpdateContainers(t.Context(), []containuum.Container{
+				{ID: "id", Name: "after", State: "running"},
+			})
 			synctest.Wait()
 
 			assert.Equal(t, map[string]float64{"boom/after": 1}, counts(t, registry))
@@ -481,7 +497,9 @@ func TestCounter_handlesUnterminatedFinalLine(t *testing.T) {
 			counter, registry := newTestCounter(
 				&fakeDocker{
 					streams: map[string][]fakeStream{
-						"web": {{body: frames("2026-11-03T10:00:00.000000001Z boom"), ends: true}},
+						"web": {
+							{body: frames("2026-11-03T10:00:00.000000001Z boom"), ends: true},
+						},
 					},
 				},
 				pattern("boom", "boom"),
@@ -505,7 +523,9 @@ func TestCounter_countsFollowErrors(t *testing.T) {
 						{err: errors.New("docker is unavailable")},
 						{err: errors.New("docker is unavailable")},
 					},
-					"ended": {{ends: true}},
+					"ended": {
+						{ends: true},
+					},
 					"removing": {
 						{err: fmt.Errorf("wrapped: %w", errdefs.ErrConflict)},
 						{err: fmt.Errorf("wrapped: %w", errdefs.ErrConflict)},
