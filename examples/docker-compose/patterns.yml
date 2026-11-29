@@ -1,0 +1,6 @@
+patterns:
+  - name: errors
+    regex: '(?i)\berror\b'
+  - name: slow-queries
+    regex: 'slow query'
+    image: '^postgres:'

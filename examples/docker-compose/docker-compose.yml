@@ -1,0 +1,41 @@
+services:
+  # Gives dlogd read-only access to the Docker API, instead of mounting the
+  # Docker socket into dlogd itself.
+  socket:
+    image: "tecnativa/docker-socket-proxy"
+    restart: "always"
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+    environment:
+      CONTAINERS: "1"
+
+  dlogd:
+    image: "ghcr.io/csmith/dlogd"
+    restart: "always"
+    depends_on:
+      - "socket"
+    ports:
+      - "8080:8080"
+    volumes:
+      - "./patterns.yml:/patterns.yml:ro"
+    environment:
+      DOCKER_HOST: "tcp://socket:2375"
+      PATTERNS: "/patterns.yml"
+
+      # Register https://dlogd.example.com/auth/callback as the client's
+      # callback URL at your OpenID Connect provider. Anyone who can sign in to
+      # this client can read every container's logs.
+      URL: "https://dlogd.example.com"
+      OIDC_ISSUER: "https://id.example.com"
+      OIDC_CLIENT_ID: "your-client-id"
+      OIDC_CLIENT_SECRET: "your-client-secret"
+      # At least 32 characters, e.g. from `openssl rand -hex 32`.
+      OIDC_SESSION_KEY: "change-me-to-a-long-random-string"
+
+  # Metrics are served without authentication on port 9090, so it isn't
+  # published. Prometheus scrapes it over the compose network instead.
+  prometheus:
+    image: "prom/prometheus"
+    restart: "always"
+    volumes:
+      - "./prometheus.yml:/etc/prometheus/prometheus.yml:ro"

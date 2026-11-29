@@ -15,6 +15,18 @@ The web UI needs a login and the API needs an access token, both from an OpenID
 Connect provider such as Pocket ID. Metrics are served without either, on a
 separate port.
 
+## Running it
+
+dlogd is published as the `ghcr.io/csmith/dlogd` image.
+[examples/docker-compose](examples/docker-compose) has a complete setup to copy:
+dlogd reaching Docker through a read-only socket proxy, with the web UI
+published and metrics scraped by Prometheus over the compose network.
+
+dlogd doesn't restrict who can use it: anyone who can sign in to its client at
+the issuer, or holds a valid token for its `URL`, can read every container's
+logs. Limit the client to the people who should have that access (in Pocket ID,
+by restricting it to certain users or groups).
+
 ## Configuration
 
 dlogd connects to Docker using the standard Docker environment variables
