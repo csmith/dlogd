@@ -1,25 +1,36 @@
 services:
   # Gives dlogd read-only access to the Docker API, instead of mounting the
-  # Docker socket into dlogd itself.
+  # Docker socket into dlogd itself. KILLSIGNALS "-" stops it passing on any
+  # signals, so only GET requests get through.
   socket:
-    image: "tecnativa/docker-socket-proxy"
+    image: "ghcr.io/greboid/dsp"
+    read_only: true
     restart: "always"
+    networks:
+      - "docker"
     volumes:
-      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+      - "/var/run/docker.sock:/var/run/docker.sock"
     environment:
-      CONTAINERS: "1"
+      KILLSIGNALS: "-"
 
   dlogd:
     image: "ghcr.io/csmith/dlogd"
+    read_only: true
     restart: "always"
     depends_on:
       - "socket"
+    networks:
+      - "default"
+      - "docker"
+    # URL below must be served by a TLS-terminating reverse proxy that forwards
+    # to this port. It's only published on localhost, for a proxy on the host;
+    # anything else reaching it directly would bypass the proxy.
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     volumes:
       - "./patterns.yml:/patterns.yml:ro"
     environment:
-      DOCKER_HOST: "tcp://socket:2375"
+      DOCKER_HOST: "tcp://socket:8080"
       PATTERNS: "/patterns.yml"
 
       # Register https://dlogd.example.com/auth/callback as the client's
@@ -39,3 +50,7 @@ services:
     restart: "always"
     volumes:
       - "./prometheus.yml:/etc/prometheus/prometheus.yml:ro"
+
+networks:
+  # Shared only by dlogd and the socket proxy.
+  docker:

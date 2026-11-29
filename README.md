@@ -19,8 +19,13 @@ separate port.
 
 dlogd is published as the `ghcr.io/csmith/dlogd` image.
 [examples/docker-compose](examples/docker-compose) has a complete setup to copy:
-dlogd reaching Docker through a read-only socket proxy, with the web UI
-published and metrics scraped by Prometheus over the compose network.
+dlogd reaching Docker through [dsp](https://github.com/greboid/dsp), a read-only
+socket proxy, with metrics scraped by Prometheus over the compose network.
+
+dlogd serves plain HTTP and doesn't check the `Host` header, so it's meant to
+run behind a TLS-terminating reverse proxy that serves `URL` and forwards to
+dlogd's port 8080. Keep that port off anything browsers can reach directly: the
+example publishes it only on localhost, for a proxy on the host.
 
 dlogd doesn't restrict who can use it: anyone who can sign in to its client at
 the issuer, or holds a valid token for its `URL`, can read every container's
