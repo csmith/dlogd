@@ -17,4 +17,4 @@ jobs:
     secrets: inherit
     with:
       platforms: linux/amd64,linux/arm64
-#      github: csmith/repo
+      github: csmith/dlogd
