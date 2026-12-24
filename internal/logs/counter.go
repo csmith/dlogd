@@ -213,8 +213,7 @@ func (f *follower) run(ctx context.Context) {
 }
 
 func (f *follower) follow(ctx context.Context) error {
-	stream, err := Open(
-		ctx,
+	stream, err := Open(ctx,
 		f.docker,
 		f.id,
 		client.ContainerLogsOptions{

@@ -97,8 +97,7 @@ func main() {
 	counter := logs.NewCounter(docker, patterns, prometheus.DefaultRegisterer)
 
 	go func() {
-		err := containuum.Run(
-			ctx,
+		err := containuum.Run(ctx,
 			func(containers []containuum.Container) {
 				server.UpdateContainers(containers)
 				counter.UpdateContainers(ctx, containers)
