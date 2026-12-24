@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"testing/iotest"
 
@@ -25,6 +27,9 @@ type fakeDocker struct {
 	containers map[string]container.InspectResponse
 	logs       []byte
 	logsErr    error
+	// entries are timestamped lines served like Docker's json-file driver, with
+	// the tail taken before the time window is applied.
+	entries []string
 
 	inspected   []string
 	logsID      string
@@ -51,11 +56,30 @@ func (f *fakeDocker) ContainerLogs(
 ) (client.ContainerLogsResult, error) {
 	f.logsID = id
 	f.logsOptions = options
-	var reader io.Reader = bytes.NewReader(f.logs)
+	content := f.logs
+	if f.entries != nil {
+		content = f.selectEntries(options)
+	}
+	var reader io.Reader = bytes.NewReader(content)
 	if f.logsErr != nil {
 		reader = io.MultiReader(reader, iotest.ErrReader(f.logsErr))
 	}
 	return io.NopCloser(reader), nil
+}
+
+func (f *fakeDocker) selectEntries(options client.ContainerLogsOptions) []byte {
+	entries := f.entries
+	if n, err := strconv.Atoi(options.Tail); err == nil {
+		entries = entries[max(0, len(entries)-n):]
+	}
+	var res []byte
+	for _, entry := range entries {
+		timestamp, _, _ := strings.Cut(entry, " ")
+		if (options.Since == "" || timestamp >= options.Since) && (options.Until == "" || timestamp <= options.Until) {
+			res = append(res, entry+"\n"...)
+		}
+	}
+	return res
 }
 
 func inspectResponse(tty bool) container.InspectResponse {
@@ -196,7 +220,7 @@ func TestLogs_options(t *testing.T) {
 	}{
 		{
 			name: "defaults",
-			want: client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true, Tail: "500"},
+			want: client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true, Tail: "501"},
 		},
 		{
 			name:  "all parameters",
@@ -214,7 +238,7 @@ func TestLogs_options(t *testing.T) {
 		{
 			name:  "numeric tail",
 			query: "?tail=20",
-			want:  client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true, Tail: "20"},
+			want:  client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true, Tail: "21"},
 		},
 	}
 	for _, tt := range tests {
@@ -230,6 +254,89 @@ func TestLogs_options(t *testing.T) {
 			},
 		)
 	}
+}
+
+func TestLogs_tailsWithinWindow(t *testing.T) {
+	entries := []string{
+		"2026-11-03T10:00:00Z a",
+		"2026-11-03T10:00:01Z b",
+		"2026-11-03T10:00:02Z c",
+		"2026-11-03T10:00:03Z d",
+		"2026-11-03T10:00:04Z e",
+	}
+	tests := []struct {
+		name      string
+		query     string
+		want      []string
+		truncated bool
+	}{
+		{"fewer than tail", "?tail=6", entries, false},
+		{"exactly tail", "?tail=5", entries, false},
+		{"more than tail", "?tail=2", entries[3:], true},
+		{"no lines", "?tail=0", nil, true},
+		{"since", "?tail=3&since=2026-11-03T10:00:02Z", entries[2:], false},
+		{"since, more than tail", "?tail=2&since=2026-11-03T10:00:02Z", entries[3:], true},
+		{"until", "?tail=2&until=2026-11-03T10:00:01Z", entries[:2], false},
+		{"until, more than tail", "?tail=1&until=2026-11-03T10:00:01Z", entries[1:2], true},
+		{"until, default tail", "?until=2026-11-03T10:00:01Z", entries[:2], false},
+		{"until in the future", "?tail=2&until=9999-01-01T00:00:00Z", entries[3:], true},
+		{"until, all", "?tail=all&until=2026-11-03T10:00:01Z", entries[:2], false},
+		{"follow", "?tail=2&follow=1", entries[3:], true},
+		{"follow, exactly tail", "?tail=5&follow=1", entries, false},
+		{"follow, until", "?tail=1&follow=1&until=2026-11-03T10:00:01Z", entries[1:2], true},
+	}
+	for _, tt := range tests {
+		t.Run(
+			tt.name,
+			func(t *testing.T) {
+				rec := get(
+					t,
+					newAppServer(&fakeDocker{
+						containers: map[string]container.InspectResponse{"abc123": inspectResponse(true)},
+						entries:    entries,
+					}),
+					"/api/containers/app/logs"+tt.query,
+				)
+				require.Equal(t, http.StatusOK, rec.Code)
+
+				var want strings.Builder
+				for _, line := range tt.want {
+					want.WriteString(line + "\n")
+				}
+				assert.Equal(t, want.String(), rec.Body.String())
+				assert.Equal(t, tt.truncated, rec.Header().Get("X-Logs-Truncated") == "true")
+			},
+		)
+	}
+}
+
+func TestLogs_boundsBufferedBytes(t *testing.T) {
+	long := "2026-11-03T10:00:01Z " + strings.Repeat("x", 9<<20)
+	rec := get(
+		t,
+		newAppServer(&fakeDocker{
+			containers: map[string]container.InspectResponse{"abc123": inspectResponse(true)},
+			entries:    []string{"2026-11-03T10:00:00Z a", long, long, "2026-11-03T10:00:02Z b"},
+		}),
+		"/api/containers/app/logs",
+	)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, long+"\n2026-11-03T10:00:02Z b\n", rec.Body.String())
+	assert.Equal(t, "true", rec.Header().Get("X-Logs-Truncated"))
+}
+
+func TestLogs_leavesOutLineTooLongToBuffer(t *testing.T) {
+	rec := get(
+		t,
+		newAppServer(&fakeDocker{
+			containers: map[string]container.InspectResponse{"abc123": inspectResponse(true)},
+			entries:    []string{"2026-11-03T10:00:01Z " + strings.Repeat("x", 17<<20), "2026-11-03T10:00:02Z b"},
+		}),
+		"/api/containers/app/logs",
+	)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "2026-11-03T10:00:02Z b\n", rec.Body.String())
+	assert.Equal(t, "true", rec.Header().Get("X-Logs-Truncated"))
 }
 
 func TestLogs_rejectsInvalidParameters(t *testing.T) {

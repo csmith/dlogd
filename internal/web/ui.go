@@ -103,7 +103,7 @@ func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stream, err := logs.Open(r.Context(), s.docker, id, options)
+	stream, err := logs.OpenTail(r.Context(), s.docker, id, options)
 	if err != nil {
 		writeDockerError(w, err)
 		return
@@ -111,6 +111,7 @@ func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = stream.Close() }()
 
 	data["Name"] = stream.Name
+	data["Truncated"] = stream.Truncated
 	data["Lines"] = streamLines(stream)
 	renderPage(w, "logs.html", data)
 }

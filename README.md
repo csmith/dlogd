@@ -131,7 +131,11 @@ an RFC3339 timestamp. stdout and stderr are interleaved.
 
 | Parameter | Default | Description                                                      |
 |-----------|---------|------------------------------------------------------------------|
-| `tail`    | `500`   | Number of lines from the end to return, or `all`                 |
+| `tail`    | `500`   | Number of the newest matching lines to return, or `all`          |
 | `since`   |         | Only lines after this time: RFC3339, or a duration such as `15m` |
 | `until`   |         | Only lines before this time: RFC3339, or a duration              |
 | `follow`  | `false` | Keep streaming new lines until the container stops               |
+
+`tail` applies to the lines between `since` and `until`. If older lines in that
+range were left out, the response has an `X-Logs-Truncated: true` header. Unless
+following or using `tail=all`, at most the newest 16 MiB is returned.

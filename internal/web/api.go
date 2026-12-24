@@ -20,6 +20,10 @@ import (
 
 const defaultTail = "500"
 
+// truncatedHeader is set to "true" on logs that have lines left out. The logs
+// page's script uses it too.
+const truncatedHeader = "X-Logs-Truncated"
+
 type Server struct {
 	docker logs.Client
 
@@ -93,7 +97,7 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stream, err := logs.Open(r.Context(), s.docker, id, options)
+	stream, err := logs.OpenTail(r.Context(), s.docker, id, options)
 	if err != nil {
 		writeDockerError(w, err)
 		return
@@ -102,6 +106,9 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if stream.Truncated {
+		w.Header().Set(truncatedHeader, "true")
+	}
 
 	var out io.Writer = w
 	if options.Follow {
@@ -170,7 +177,7 @@ func logsOptions(r *http.Request) (client.ContainerLogsOptions, error) {
 	if tail == "" {
 		tail = defaultTail
 	} else if tail != "all" {
-		if n, err := strconv.Atoi(tail); err != nil || n < 0 {
+		if n, err := strconv.ParseInt(tail, 10, 32); err != nil || n < 0 {
 			return client.ContainerLogsOptions{}, errors.New(`tail must be a non-negative number or "all"`)
 		}
 	}

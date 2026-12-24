@@ -32,12 +32,14 @@ func TestContainersPage_filters(t *testing.T) {
 func TestLogsPage_rendersEscapedLines(t *testing.T) {
 	inspect := inspectResponse(true)
 	inspect.Name = "/app"
-	docker := &fakeDocker{
-		containers: map[string]container.InspectResponse{"abc123": inspect},
-		logs:       []byte("2026-11-03T10:00:00Z <b>hello</b>\n2026-11-03T10:00:01Z bye\n"),
-	}
-
-	rec := get(t, newAppServer(docker), "/c/app?tail=20")
+	rec := get(
+		t,
+		newAppServer(&fakeDocker{
+			containers: map[string]container.InspectResponse{"abc123": inspect},
+			logs:       []byte("2026-11-03T10:00:00Z <b>hello</b>\n2026-11-03T10:00:01Z bye\n"),
+		}),
+		"/c/app?tail=20",
+	)
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "text/html; charset=utf-8", rec.Header().Get("Content-Type"))
 	body := rec.Body.String()
@@ -45,7 +47,22 @@ func TestLogsPage_rendersEscapedLines(t *testing.T) {
 	assert.Contains(t, body, `<span class="ts">2026-11-03T10:00:01Z</span> bye</div>`)
 	assert.Contains(t, body, `value="20"`)
 	assert.NotContains(t, body, "<script>")
-	assert.Equal(t, "20", docker.logsOptions.Tail)
+	assert.Contains(t, body, `<p id="truncated" hidden>`)
+}
+
+func TestLogsPage_saysWhenTruncated(t *testing.T) {
+	rec := get(
+		t,
+		newAppServer(&fakeDocker{
+			containers: map[string]container.InspectResponse{"abc123": inspectResponse(true)},
+			entries:    []string{"2026-11-03T10:00:00Z first", "2026-11-03T10:00:01Z second"},
+		}),
+		"/c/app?tail=1",
+	)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `<p id="truncated">`)
+	assert.NotContains(t, rec.Body.String(), "first")
+	assert.Contains(t, rec.Body.String(), "second")
 }
 
 func TestLogsPage_keepsLinesReadBeforeAnError(t *testing.T) {

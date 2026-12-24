@@ -6,6 +6,7 @@
   <label><input type="checkbox" name="follow" value="1"{{if .Follow}} checked{{end}}> Follow</label>
   <button>Show</button>
 </form>
+<p id="truncated"{{if not .Truncated}} hidden{{end}}>Some lines in this time range were left out. Raise the tail to see more.</p>
 <div id="logs"{{with .StreamURL}} data-src="{{.}}"{{end}}>
 {{- range .Lines}}<div><span class="ts">{{.Timestamp}}</span> {{linkify .Message}}</div>{{end -}}
 </div>
@@ -46,6 +47,7 @@
       logs.textContent = await res.text();
       return;
     }
+    document.getElementById("truncated").hidden = res.headers.get("X-Logs-Truncated") !== "true";
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let pending = "";
     for (;;) {
