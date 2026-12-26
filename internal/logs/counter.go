@@ -30,6 +30,7 @@ type Counter struct {
 	patterns     []Pattern
 	matches      *prometheus.CounterVec
 	followErrors *prometheus.CounterVec
+	disconnected *prometheus.GaugeVec
 	start        time.Time
 
 	followers map[string]*follower
@@ -57,13 +58,21 @@ func NewCounter(docker Client, patterns []Pattern, registerer prometheus.Registe
 		},
 		[]string{"container"},
 	)
-	registerer.MustRegister(matches, followErrors)
+	disconnected := prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Name: "dlogd_follow_disconnected_since_seconds",
+			Help: "Unix time when following a container's logs was last interrupted, or zero while connected.",
+		},
+		[]string{"container"},
+	)
+	registerer.MustRegister(matches, followErrors, disconnected)
 
 	return &Counter{
 		docker:       docker,
 		patterns:     patterns,
 		matches:      matches,
 		followErrors: followErrors,
+		disconnected: disconnected,
 		start:        time.Now(),
 		followers:    make(map[string]*follower),
 		series:       make(map[series]struct{}),
@@ -75,7 +84,7 @@ func NewCounter(docker Client, patterns []Pattern, registerer prometheus.Registe
 // and exports a series for each applicable pattern and container pair. It
 // must not be called concurrently.
 func (c *Counter) UpdateContainers(ctx context.Context, containers []containuum.Container) {
-	ids := make(map[string]struct{})
+	targets := make(map[string]target)
 	current := make(map[series]struct{})
 	names := make(map[string]struct{})
 
@@ -88,17 +97,24 @@ func (c *Counter) UpdateContainers(ctx context.Context, containers []containuum.
 			}
 		}
 		if len(matchers) > 0 {
-			ids[ct.ID] = struct{}{}
+			targets[ct.ID] = target{name: ct.Name, running: ct.State == "running", matchers: matchers}
 			names[ct.Name] = struct{}{}
-			c.reconcile(ctx, ct, matchers)
 		}
 	}
 
+	// Metrics are shared by name, so a follower has to be stopped before
+	// another container that has taken over its name is followed.
 	for id, f := range c.followers {
-		if _, ok := ids[id]; !ok {
+		t, ok := targets[id]
+		if !ok || !t.running || t.name != f.name {
 			f.stop()
+		}
+		if !ok {
 			delete(c.followers, id)
 		}
+	}
+	for id, t := range targets {
+		c.follow(ctx, id, t)
 	}
 
 	// Series follow the container name rather than its ID, so a recreated
@@ -114,31 +130,36 @@ func (c *Counter) UpdateContainers(ctx context.Context, containers []containuum.
 	for name := range c.names {
 		if _, ok := names[name]; !ok {
 			c.followErrors.DeleteLabelValues(name)
+			c.disconnected.DeleteLabelValues(name)
 		}
 	}
 	c.names = names
 }
 
-func (c *Counter) reconcile(ctx context.Context, ct containuum.Container, matchers []matcher) {
-	failures := c.followErrors.WithLabelValues(ct.Name)
+type target struct {
+	name     string
+	running  bool
+	matchers []matcher
+}
 
-	f, ok := c.followers[ct.ID]
+func (c *Counter) follow(ctx context.Context, id string, t target) {
+	failures := c.followErrors.WithLabelValues(t.name)
+	disconnected := c.disconnected.WithLabelValues(t.name)
+
+	f, ok := c.followers[id]
 	if !ok {
 		// Starting from dlogd's start time rather than the present means old
 		// logs aren't replayed, but nothing is missed from a container that
 		// started in the time it took us to notice it.
-		f = &follower{docker: c.docker, id: ct.ID, since: c.start}
-		c.followers[ct.ID] = f
+		f = &follower{docker: c.docker, id: id, since: c.start}
+		c.followers[id] = f
 	}
 
-	running := ct.State == "running"
-	if f.cancel != nil && (!running || f.name != ct.Name) {
-		f.stop()
-	}
-	if f.cancel == nil && running {
-		f.name = ct.Name
-		f.matchers = matchers
+	if f.cancel == nil && t.running {
+		f.name = t.name
+		f.matchers = t.matchers
 		f.failures = failures
+		f.disconnected = disconnected
 		f.start(ctx)
 	}
 }
@@ -149,11 +170,12 @@ type matcher struct {
 }
 
 type follower struct {
-	docker   Client
-	id       string
-	name     string
-	matchers []matcher
-	failures prometheus.Counter
+	docker       Client
+	id           string
+	name         string
+	matchers     []matcher
+	failures     prometheus.Counter
+	disconnected prometheus.Gauge
 
 	// since is owned by the running goroutine, and survives it so that
 	// following can resume without missing or recounting lines.
@@ -181,6 +203,11 @@ func (f *follower) stop() {
 }
 
 func (f *follower) run(ctx context.Context) {
+	// Counting as disconnected until the first stream opens covers attempts
+	// that hang as well as those that fail.
+	f.disconnected.SetToCurrentTime()
+	defer f.disconnected.Set(0)
+
 	delay := minRetryDelay
 	for {
 		previous := f.since
@@ -228,6 +255,9 @@ func (f *follower) follow(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = stream.Close() }()
+
+	f.disconnected.Set(0)
+	defer f.disconnected.SetToCurrentTime()
 
 	lines := &lineWriter{handle: f.handleLine}
 	if err := stream.CopyTo(lines); err != nil {

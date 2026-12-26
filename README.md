@@ -97,8 +97,18 @@ removed when no container of that name exists.
 
 `dlogd_follow_errors_total{container="web-1"}` counts failed attempts to follow a
 container's logs, such as when its logging driver can't be read. Containers being
-removed don't count as failures. Its matches won't be counted while this is
-increasing, so it's worth alerting on alongside any alert on the matches.
+removed don't count as failures.
+
+`dlogd_follow_disconnected_since_seconds{container="web-1"}` is the Unix time
+when dlogd lost a running container's logs, or zero while it's connected. Matches
+aren't counted while disconnected, so it's worth alerting on alongside any alert
+on the matches. A short interruption, such as a socket proxy restarting, can
+cause several failed attempts but doesn't lose lines Docker still has, so alert
+on how long it's lasted:
+
+```
+time() - (dlogd_follow_disconnected_since_seconds > 0) > 300
+```
 
 ## Web UI
 

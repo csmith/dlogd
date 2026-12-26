@@ -144,6 +144,15 @@ func followErrors(t *testing.T, registry *prometheus.Registry) map[string]float6
 	return res
 }
 
+func disconnectedSince(t *testing.T, registry *prometheus.Registry) map[string]float64 {
+	t.Helper()
+	res := make(map[string]float64)
+	for labels, value := range family(t, registry, "dlogd_follow_disconnected_since_seconds") {
+		res[labels["container"]] = value
+	}
+	return res
+}
+
 func family(t *testing.T, registry *prometheus.Registry, name string) iter.Seq2[map[string]string, float64] {
 	t.Helper()
 	families, err := registry.Gather()
@@ -159,7 +168,7 @@ func family(t *testing.T, registry *prometheus.Registry, name string) iter.Seq2[
 				for _, label := range metric.GetLabel() {
 					labels[label.GetName()] = label.GetValue()
 				}
-				if !yield(labels, metric.GetCounter().GetValue()) {
+				if !yield(labels, metric.GetCounter().GetValue()+metric.GetGauge().GetValue()) {
 					return
 				}
 			}
@@ -566,6 +575,154 @@ func TestCounter_countsFollowErrors(t *testing.T) {
 			assert.Equal(t, map[string]float64{"ended": 0}, followErrors(t, registry))
 		},
 	)
+}
+
+func TestCounter_exportsWhenDisconnectBegan(t *testing.T) {
+	synctest.Test(
+		t,
+		func(t *testing.T) {
+			unavailable := fakeStream{err: errors.New("docker is unavailable")}
+			counter, registry := newTestCounter(
+				&fakeDocker{
+					streams: map[string][]fakeStream{
+						"initial": {
+							unavailable,
+							unavailable,
+						},
+						"dropped": {
+							{ends: true},
+							unavailable,
+							unavailable,
+							{},
+						},
+					},
+				},
+				pattern("boom", "boom"),
+			)
+			start := float64(time.Now().Unix())
+
+			counter.UpdateContainers(
+				t.Context(),
+				[]containuum.Container{running("initial"), running("dropped"), running("quiet"), stopped("idle")},
+			)
+			synctest.Wait()
+			assert.Equal(
+				t,
+				map[string]float64{"initial": start, "dropped": start, "quiet": 0, "idle": 0},
+				disconnectedSince(t, registry),
+			)
+
+			// Retries happen at 1, 3 and 7 seconds.
+			time.Sleep(2 * time.Second)
+			synctest.Wait()
+			assert.Equal(
+				t,
+				map[string]float64{"initial": start, "dropped": start, "quiet": 0, "idle": 0},
+				disconnectedSince(t, registry),
+			)
+
+			time.Sleep(6 * time.Second)
+			synctest.Wait()
+			assert.Equal(
+				t,
+				map[string]float64{"initial": 0, "dropped": 0, "quiet": 0, "idle": 0},
+				disconnectedSince(t, registry),
+			)
+		},
+	)
+}
+
+func TestCounter_clearsDisconnectWhenFollowerStops(t *testing.T) {
+	synctest.Test(
+		t,
+		func(t *testing.T) {
+			unavailable := fakeStream{err: errors.New("docker is unavailable")}
+			counter, registry := newTestCounter(
+				&fakeDocker{
+					streams: map[string][]fakeStream{
+						"stopping": {unavailable},
+						"removed":  {unavailable},
+					},
+				},
+				pattern("boom", "boom"),
+			)
+			start := float64(time.Now().Unix())
+
+			counter.UpdateContainers(t.Context(), []containuum.Container{running("stopping"), running("removed")})
+			synctest.Wait()
+			assert.Equal(t, map[string]float64{"stopping": start, "removed": start}, disconnectedSince(t, registry))
+
+			counter.UpdateContainers(t.Context(), []containuum.Container{stopped("stopping")})
+			assert.Equal(t, map[string]float64{"stopping": 0}, disconnectedSince(t, registry))
+		},
+	)
+}
+
+func TestCounter_replacedContainerHasItsOwnDisconnect(t *testing.T) {
+	unavailable := fakeStream{err: errors.New("docker is unavailable")}
+
+	for _, tt := range []struct {
+		name        string
+		streams     map[string][]fakeStream
+		replacement []containuum.Container
+		expected    func(replaced float64) map[string]float64
+	}{
+		{
+			name: "replacement connects",
+			streams: map[string][]fakeStream{
+				"old": {unavailable},
+			},
+			replacement: []containuum.Container{
+				{ID: "new", Name: "web", State: "running"},
+			},
+			expected: func(float64) map[string]float64 { return map[string]float64{"web": 0} },
+		},
+		{
+			name: "replacement fails",
+			streams: map[string][]fakeStream{
+				"new": {unavailable},
+			},
+			replacement: []containuum.Container{
+				{ID: "new", Name: "web", State: "running"},
+			},
+			expected: func(replaced float64) map[string]float64 { return map[string]float64{"web": replaced} },
+		},
+		{
+			name: "replacement fails after original is renamed",
+			streams: map[string][]fakeStream{
+				"new": {unavailable},
+			},
+			replacement: []containuum.Container{
+				{ID: "new", Name: "web", State: "running"},
+				{ID: "old", Name: "web-old", State: "running"},
+			},
+			expected: func(replaced float64) map[string]float64 {
+				return map[string]float64{"web": replaced, "web-old": 0}
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(
+				t,
+				func(t *testing.T) {
+					counter, registry := newTestCounter(&fakeDocker{streams: tt.streams}, pattern("boom", "boom"))
+					counter.UpdateContainers(
+						t.Context(),
+						[]containuum.Container{
+							{ID: "old", Name: "web", State: "running"},
+						},
+					)
+					time.Sleep(500 * time.Millisecond)
+					synctest.Wait()
+
+					replaced := float64(time.Now().UnixNano()) / 1e9
+					counter.UpdateContainers(t.Context(), tt.replacement)
+					synctest.Wait()
+					assert.Equal(t, tt.expected(replaced), disconnectedSince(t, registry))
+				},
+			)
+		})
+	}
 }
 
 func TestLineWriter(t *testing.T) {
